@@ -311,15 +311,17 @@ namespace GorillaNetworking
 			if (!isConnectedToMaster)
 			{
 				isConnectedToMaster = true;
-				PlayFabClientAPI.ExecuteCloudScript(new ExecuteCloudScriptRequest
-				{
-					FunctionName = "ReturnCurrentVersionNew",
-					FunctionParameter = new
-					{
-						CurrentVersion = PhotonNetworkController.Instance.GameVersionString,
-						UpdatedSynchTest = includeUpdatedServerSynchTest
-					}
-				}, OnReturnCurrentVersion, OnErrorShared);
+				var functionParameter = new Dictionary<string, object>
+{
+    { "CurrentVersion", PhotonNetworkController.Instance.GameVersionString },
+    { "UpdatedSynchTest", includeUpdatedServerSynchTest }
+};
+
+PlayFabClientAPI.ExecuteCloudScript(new ExecuteCloudScriptRequest
+{
+    FunctionName = "ReturnCurrentVersionNew",
+    FunctionParameter = functionParameter
+}, OnReturnCurrentVersion, OnErrorShared);
 				if (startupMillis == 0L && !tryGetTimeAgain)
 				{
 					GetCurrentTime();
@@ -1394,60 +1396,55 @@ namespace GorillaNetworking
 		}
 
 		private static void OnErrorShared(PlayFabError error)
-		{
-			if (error.Error == PlayFabErrorCode.NotAuthenticated)
-			{
-				PlayFabAuthenticator.instance.AuthenticateWithPlayFab();
-			}
-			else if (error.Error == PlayFabErrorCode.AccountBanned)
-			{
-				Application.Quit();
-				PhotonNetwork.Disconnect();
-				UnityEngine.Object.DestroyImmediate(PhotonNetworkController.Instance);
-				UnityEngine.Object.DestroyImmediate(Player.Instance);
-				GameObject[] array = UnityEngine.Object.FindObjectsOfType<GameObject>();
-				for (int i = 0; i < array.Length; i++)
-				{
-					UnityEngine.Object.Destroy(array[i]);
-				}
-			}
-			if (error.ErrorMessage == "The account making this request is currently banned")
-			{
-				using (Dictionary<string, List<string>>.Enumerator enumerator = error.ErrorDetails.GetEnumerator())
-				{
-					if (enumerator.MoveNext())
-					{
-						KeyValuePair<string, List<string>> current = enumerator.Current;
-						if (current.Value[0] != "Indefinite")
-						{
-							instance.GeneralFailureMessage("YOUR ACCOUNT " + PlayFabAuthenticator.instance._playFabPlayerIdCache + " HAS BEEN BANNED. YOU WILL NOT BE ABLE TO PLAY UNTIL THE BAN EXPIRES.\nREASON: " + current.Key + "\nHOURS LEFT: " + (int)((DateTime.Parse(current.Value[0]) - DateTime.UtcNow).TotalHours + 1.0));
-						}
-						else
-						{
-							instance.GeneralFailureMessage("YOUR ACCOUNT " + PlayFabAuthenticator.instance._playFabPlayerIdCache + " HAS BEEN BANNED INDEFINITELY.\nREASON: " + current.Key);
-						}
-					}
-					return;
-				}
-			}
-			if (!(error.ErrorMessage == "The IP making this request is currently banned"))
-			{
-				return;
-			}
-			using Dictionary<string, List<string>>.Enumerator enumerator = error.ErrorDetails.GetEnumerator();
-			if (enumerator.MoveNext())
-			{
-				KeyValuePair<string, List<string>> current2 = enumerator.Current;
-				if (current2.Value[0] != "Indefinite")
-				{
-					instance.GeneralFailureMessage("THIS IP HAS BEEN BANNED. YOU WILL NOT BE ABLE TO PLAY UNTIL THE BAN EXPIRES.\nREASON: " + current2.Key + "\nHOURS LEFT: " + (int)((DateTime.Parse(current2.Value[0]) - DateTime.UtcNow).TotalHours + 1.0));
-				}
-				else
-				{
-					instance.GeneralFailureMessage("THIS IP HAS BEEN BANNED INDEFINITELY.\nREASON: " + current2.Key);
-				}
-			}
-		}
+{
+    if (error.Error == PlayFabErrorCode.NotAuthenticated)
+    {
+        PlayFabAuthenticator.instance.AuthenticateWithPlayFab();
+    }
+    else if (error.Error == PlayFabErrorCode.AccountBanned)
+    {
+        Application.Quit();
+        PhotonNetwork.Disconnect();
+        UnityEngine.Object.DestroyImmediate(PhotonNetworkController.Instance);
+        UnityEngine.Object.DestroyImmediate(Player.Instance);
+        GameObject[] array = UnityEngine.Object.FindObjectsOfType<GameObject>();
+        for (int i = 0; i < array.Length; i++)
+        {
+            UnityEngine.Object.Destroy(array[i]);
+        }
+    }
+    if (error.ErrorMessage == "The account making this request is currently banned")
+    {
+        foreach (var errorDetail in error.ErrorDetails)
+        {
+            if (errorDetail.Value[0] != "Indefinite")
+            {
+                instance.GeneralFailureMessage("YOUR ACCOUNT " + PlayFabAuthenticator.instance._playFabPlayerIdCache + " HAS BEEN BANNED. YOU WILL NOT BE ABLE TO PLAY UNTIL THE BAN EXPIRES.\nREASON: " + errorDetail.Key + "\nHOURS LEFT: " + (int)((DateTime.Parse(errorDetail.Value[0]) - DateTime.UtcNow).TotalHours + 1.0));
+            }
+            else
+            {
+                instance.GeneralFailureMessage("YOUR ACCOUNT " + PlayFabAuthenticator.instance._playFabPlayerIdCache + " HAS BEEN BANNED INDEFINITELY.\nREASON: " + errorDetail.Key);
+            }
+            break;
+        }
+        return;
+    }
+    if (error.ErrorMessage == "The IP making this request is currently banned")
+    {
+        foreach (var errorDetail in error.ErrorDetails)
+        {
+            if (errorDetail.Value[0] != "Indefinite")
+            {
+                instance.GeneralFailureMessage("THIS IP HAS BEEN BANNED. YOU WILL NOT BE ABLE TO PLAY UNTIL THE BAN EXPIRES.\nREASON: " + errorDetail.Key + "\nHOURS LEFT: " + (int)((DateTime.Parse(errorDetail.Value[0]) - DateTime.UtcNow).TotalHours + 1.0));
+            }
+            else
+            {
+                instance.GeneralFailureMessage("THIS IP HAS BEEN BANNED INDEFINITELY.\nREASON: " + errorDetail.Key);
+            }
+            break;
+        }
+    }
+}
 
 		private void GetCurrentTime()
 		{
@@ -1562,18 +1559,76 @@ namespace GorillaNetworking
 			}
 		}
 
+
+private void OnSaveModAccountDataSuccess(PlayFab.ClientModels.ExecuteCloudScriptResult result)
+{
+    if (((JsonObject)result.FunctionResult).TryGetValue("oculusHash", out var value))
+    {
+        string path = Application.persistentDataPath + "/DoNotShareWithAnyoneEVERNoMatterWhatTheySay.txt";
+        StreamWriter streamWriter = new StreamWriter(path);
+        streamWriter.Write(PlayFabAuthenticator.instance._playFabPlayerIdCache + "." + (string)value);
+        streamWriter.Close();
+    }
+}
+
+public void SaveModAccountData()
+{
+    string path = Application.persistentDataPath + "/DoNotShareWithAnyoneEVERNoMatterWhatTheySay.txt";
+    if (File.Exists(path))
+    {
+        return;
+    }
+    
+    PlayFabClientAPI.ExecuteCloudScript(new ExecuteCloudScriptRequest
+    {
+        FunctionName = "ReturnMyOculusHash"
+    }, OnSaveModAccountDataSuccess, OnSaveModAccountDataError);
+}
+    
+    PlayFabClientAPI.ExecuteCloudScript(new ExecuteCloudScriptRequest
+    {
+        FunctionName = "ReturnMyOculusHash"
+    }, OnSaveModAccountDataSuccess, OnSaveModAccountDataError);
+}
+				if (((JsonObject)result.FunctionResult).TryGetValue("oculusHash", out var value))
+				{
+					StreamWriter streamWriter = new StreamWriter(path);
+					streamWriter.Write(PlayFabAuthenticator.instance._playFabPlayerIdCache + "." + (string)value);
+					streamWriter.Close();
+				}
+			}, delegate(PlayFabError error)
+			{
+				if (error.Error == PlayFabErrorCode.NotAuthenticated)
+				{
+					PlayFabAuthenticator.instance.AuthenticateWithPlayFab();
+				}
+				else if (error.Error == PlayFabErrorCode.AccountBanned)
+				{
+					Application.Quit();
+					PhotonNetwork.Disconnect();
+					UnityEngine.Object.DestroyImmediate(PhotonNetworkController.Instance);
+					UnityEngine.Object.DestroyImmediate(Player.Instance);
+					GameObject[] array = UnityEngine.Object.FindObjectsOfType<GameObject>();
+					for (int i = 0; i < array.Length; i++)
+					{
+						UnityEngine.Object.Destroy(array[i]);
+					}
+				}
+			});
+		}
 		public void SaveModAccountData()
-		{
-			string path = Application.persistentDataPath + "/DoNotShareWithAnyoneEVERNoMatterWhatTheySay.txt";
-			if (File.Exists(path))
-			{
-				return;
-			}
-			PlayFabClientAPI.ExecuteCloudScript(new ExecuteCloudScriptRequest
-			{
-				FunctionName = "ReturnMyOculusHash"
-			}, delegate(PlayFab.ClientModels.ExecuteCloudScriptResult result)
-			{
+{
+    string path = Application.persistentDataPath + "/DoNotShareWithAnyoneEVERNoMatterWhatTheySay.txt";
+    if (File.Exists(path))
+    {
+        return;
+    }
+    
+    PlayFabClientAPI.ExecuteCloudScript(new ExecuteCloudScriptRequest
+    {
+        FunctionName = "ReturnMyOculusHash"
+    }, OnSaveModAccountDataSuccess, OnSaveModAccountDataError);
+}
 				if (((JsonObject)result.FunctionResult).TryGetValue("oculusHash", out var value))
 				{
 					StreamWriter streamWriter = new StreamWriter(path);
