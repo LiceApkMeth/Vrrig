@@ -1,1659 +1,1611 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
+using System.IO;
+using Backtrace.Unity;
 using GorillaExtensions;
 using GorillaLocomotion;
-using GorillaLocomotion.Climbing;
-using GorillaLocomotion.Gameplay;
-using GorillaNetworking;
-using GorillaTag;
 using Photon.Pun;
-using Photon.Realtime;
-using Photon.Voice.PUN;
 using PlayFab;
 using PlayFab.ClientModels;
+using PlayFab.CloudScriptModels;
+using PlayFab.Json;
 using UnityEngine;
 using UnityEngine.UI;
-using UnityEngine.XR;
+using UnityEngine.XR.Interaction.Toolkit;
 
-public class VRRig : MonoBehaviour, IGorillaSerializeable, IPreDisable, IUserCosmeticsCallback, IGuidedRefTarget, IGuidedRefMonoBehaviour, IGuidedRefObject
+namespace GorillaNetworking
 {
-	public enum WearablePackedStateSlots
+	public class GorillaComputer : MonoBehaviourPunCallbacks
 	{
-		Hat = 0,
-		LeftHand = 1,
-		RightHand = 2
-	}
-
-	public struct VelocityTime
-	{
-		public Vector3 vel;
-
-		public double time;
-
-		public VelocityTime(Vector3 velocity, double velTime)
+		public enum ComputerState
 		{
-			vel = velocity;
-			time = velTime;
+			Startup = 0,
+			Color = 1,
+			Name = 2,
+			Turn = 3,
+			Mic = 4,
+			Room = 5,
+			Queue = 6,
+			Group = 7,
+			Voice = 8,
+			Credits = 9,
+			Visuals = 10,
+			Time = 11,
+			NameWarning = 12,
+			Loading = 13,
+			Support = 14
 		}
-	}
 
-	public static Action newPlayerJoined;
-
-	public GuidedRefBasicTargetInfo guidedRefTargetInfo;
-
-	public VRMap head;
-
-	public VRMap rightHand;
-
-	public VRMap leftHand;
-
-	public VRMapThumb leftThumb;
-
-	public VRMapIndex leftIndex;
-
-	public VRMapMiddle leftMiddle;
-
-	public VRMapThumb rightThumb;
-
-	public VRMapIndex rightIndex;
-
-	public VRMapMiddle rightMiddle;
-
-	private int previousGrabbedRope = -1;
-
-	private int previousGrabbedRopeBoneIndex;
-
-	private bool previousGrabbedRopeWasLeft;
-
-	private GorillaRopeSwing currentRopeSwing;
-
-	private Transform currentHoldParent;
-
-	private Transform currentRopeSwingTarget;
-
-	private float lastRopeGrabTimer;
-
-	private bool shouldLerpToRope;
-
-	[NonSerialized]
-	public int grabbedRopeIndex = -1;
-
-	[NonSerialized]
-	public int grabbedRopeBoneIndex;
-
-	[NonSerialized]
-	public bool grabbedRopeIsLeft;
-
-	[NonSerialized]
-	public Vector3 grabbedRopeOffset = Vector3.zero;
-
-	[Tooltip("- False in 'Gorilla Player Networked.prefab'.\n- True in 'Local VRRig.prefab/Local Gorilla Player'.\n- False in 'Local VRRig.prefab/Actual Gorilla'")]
-	public bool isOfflineVRRig;
-
-	public GameObject mainCamera;
-
-	public Transform playerOffsetTransform;
-
-	public int SDKIndex;
-
-	public bool isMyPlayer;
-
-	public AudioSource leftHandPlayer;
-
-	public AudioSource rightHandPlayer;
-
-	public AudioSource tagSound;
-
-	[SerializeField]
-	private float ratio;
-
-	public Transform headConstraint;
-
-	public Vector3 headBodyOffset = Vector3.zero;
-
-	public GameObject headMesh;
-
-	public Vector3 syncPos;
-
-	public Quaternion syncRotation;
-
-	public AudioClip[] clipToPlay;
-
-	public AudioClip[] handTapSound;
-
-	public int currentMatIndex;
-
-	public int setMatIndex;
-
-	private int tempMatIndex;
-
-	public float lerpValueFingers;
-
-	public float lerpValueBody;
-
-	public GameObject backpack;
-
-	public Transform leftHandTransform;
-
-	public Transform rightHandTransform;
-
-	public SkinnedMeshRenderer mainSkin;
-
-	public Photon.Realtime.Player myPlayer;
-
-	public GameObject spectatorSkin;
-
-	public int handSync;
-
-	public Material[] materialsToChangeTo;
-
-	public float red;
-
-	public float green;
-
-	public float blue;
-
-	public string playerName;
-
-	public Text playerText;
-
-	[Tooltip("- True in 'Gorilla Player Networked.prefab'.\n- True in 'Local VRRig.prefab/Local Gorilla Player'.\n- False in 'Local VRRig.prefab/Actual Gorilla'")]
-	public bool showName;
-
-	public CosmeticItemRegistry cosmeticsObjectRegistry = new CosmeticItemRegistry();
-
-	public GameObject[] cosmetics;
-
-	public GameObject[] overrideCosmetics;
-
-	public string concatStringOfCosmeticsAllowed = "";
-
-	public bool initializedCosmetics;
-
-	public CosmeticsController.CosmeticSet cosmeticSet;
-
-	public CosmeticsController.CosmeticSet tryOnSet;
-
-	public CosmeticsController.CosmeticSet mergedSet;
-
-	public CosmeticsController.CosmeticSet prevSet;
-
-	private int cosmeticRetries = 2;
-
-	private int currentCosmeticTries;
-
-	public SizeManager sizeManager;
-
-	public float pitchScale = 0.3f;
-
-	public float pitchOffset = 1f;
-
-	[NonSerialized]
-	public bool IsHaunted;
-
-	public float HauntedVoicePitch = 0.5f;
-
-	public float HauntedHearingVolume = 0.15f;
-
-	[NonSerialized]
-	public bool UsingHauntedRing;
-
-	[NonSerialized]
-	public float HauntedRingVoicePitch;
-
-	public VRRigReliableState reliableState;
-
-	public static readonly GTBitOps.BitWriteInfo[] WearablePackedStatesBitWriteInfos = new GTBitOps.BitWriteInfo[3]
-	{
-		new GTBitOps.BitWriteInfo(0, 1),
-		new GTBitOps.BitWriteInfo(1, 2),
-		new GTBitOps.BitWriteInfo(3, 2)
-	};
-
-	public bool inTryOnRoom;
-
-	public bool muted;
-
-	public float scaleFactor;
-
-	private float timeSpawned;
-
-	public float doNotLerpConstant = 1f;
-
-	public string tempString;
-
-	private Photon.Realtime.Player tempPlayer;
-
-	internal Photon.Realtime.Player creator;
-
-	private VRRig tempRig;
-
-	private float[] speedArray;
-
-	private double handLerpValues;
-
-	private bool initialized;
-
-	public BattleBalloons battleBalloons;
-
-	private int tempInt;
-
-	public BodyDockPositions myBodyDockPositions;
-
-	public ParticleSystem lavaParticleSystem;
-
-	public ParticleSystem rockParticleSystem;
-
-	public ParticleSystem iceParticleSystem;
-
-	public string tempItemName;
-
-	public CosmeticsController.CosmeticItem tempItem;
-
-	public string tempItemId;
-
-	public int tempItemCost;
-
-	public int leftHandHoldableStatus;
-
-	public int rightHandHoldableStatus;
-
-	[Tooltip("This has to match the drumsAS array in DrumsItem.cs.")]
-	[SerializeReference]
-	public AudioSource[] musicDrums;
-
-	public TransferrableObject[] instrumentSelfOnly;
-
-	public AudioSource geodeCrackingSound;
-
-	public float bonkTime;
-
-	public float bonkCooldown = 2f;
-
-	public bool isQuitting;
-
-	private VRRig tempVRRig;
-
-	public GameObject huntComputer;
-
-	public Slingshot slingshot;
-
-	public bool playerLeftHanded;
-
-	public Slingshot.SlingshotState slingshotState;
-
-	private PhotonVoiceView myPhotonVoiceView;
-
-	private VRRig senderRig;
-
-	public TransferrableObject.PositionState currentState;
-
-	private bool isInitialized;
-
-	private List<VelocityTime> velocityHistoryList = new List<VelocityTime>();
-
-	public int velocityHistoryMaxLength = 200;
-
-	private Vector3 lastPosition;
-
-	public const int splashLimitCount = 4;
-
-	public const float splashLimitCooldown = 0.5f;
-
-	private float[] splashEffectTimes = new float[4];
-
-	internal AudioSource voiceAudio;
-
-	[SerializeField]
-	internal PhotonView photonView;
-
-	[SerializeField]
-	private FXSystemSettings sharedFXSettings;
-
-	[NonSerialized]
-	public FXSystemSettings fxSettings;
-
-	private bool didInstantiateMaterial;
-
-	private bool playerWasHaunted;
-
-	private float nonHauntedVolume;
-
-	public Color playerColor;
-
-	public bool colorInitialized;
-
-	private Action<Color> onColorInitialized;
-
-	private bool pendingCosmeticUpdate = true;
-
-	private string rawCosmeticString = "";
-
-	public int WearablePackedStates
-	{
-		get
+		private enum NameCheckResult
 		{
-			return reliableState.wearablesPackedStates;
+			Success = 0,
+			Warning = 1,
+			Ban = 2
 		}
-		set
+
+		[OnEnterPlay_SetNull]
+		public static volatile GorillaComputer instance;
+
+		[OnEnterPlay_Set(false)]
+		public static bool hasInstance;
+
+		public bool tryGetTimeAgain;
+
+		public Material unpressedMaterial;
+
+		public Material pressedMaterial;
+
+		public string currentTextField;
+
+		public float buttonFadeTime;
+
+		public GorillaText offlineScoreboard;
+
+		public GorillaText screenText;
+
+		public GorillaText functionSelectText;
+
+		public GorillaText wallScreenText;
+
+		public GorillaText tutorialWallScreenText;
+
+		public Text offlineVRRigNametagText;
+
+		public string versionText = "";
+
+		public string versionMismatch = "PLEASE UPDATE TO THE LATEST VERSION OF GORILLA TAG. YOU'RE ON AN OLD VERSION. FEEL FREE TO RUN AROUND, BUT YOU WON'T BE ABLE TO PLAY WITH ANYONE ELSE.";
+
+		public string unableToConnect = "UNABLE TO CONNECT TO THE INTERNET. PLEASE CHECK YOUR CONNECTION AND RESTART THE GAME.";
+
+		public Material wrongVersionMaterial;
+
+		public MeshRenderer wallScreenRenderer;
+
+		public MeshRenderer tutorialWallScreenRenderer;
+
+		public MeshRenderer computerScreenRenderer;
+
+		public MeshRenderer scoreboardRenderer;
+
+		public GorillaLevelScreen[] levelScreens;
+
+		public long startupMillis;
+
+		public DateTime startupTime;
+
+		public Text currentGameModeText;
+
+		public int includeUpdatedServerSynchTest;
+
+		public float updateCooldown = 1f;
+
+		public float lastUpdateTime;
+
+		public bool isConnectedToMaster;
+
+		public bool internetFailure;
+
+		public string[] allowedMapsToJoin;
+
+		private Stack<ComputerState> stateStack = new Stack<ComputerState>();
+
+		public bool stateUpdated;
+
+		public bool screenChanged;
+
+		private int usersBanned;
+
+		private float redValue;
+
+		private string redText;
+
+		private float blueValue;
+
+		private string blueText;
+
+		private float greenValue;
+
+		private string greenText;
+
+		private int colorCursorLine;
+
+		public string savedName;
+
+		public string currentName;
+
+		private string[] exactOneWeek;
+
+		private string[] anywhereOneWeek;
+
+		private string[] anywhereTwoWeek;
+
+		[SerializeField]
+		public TextAsset exactOneWeekFile;
+
+		public TextAsset anywhereOneWeekFile;
+
+		public TextAsset anywhereTwoWeekFile;
+
+		private string warningConfirmationInputString = string.Empty;
+
+		public string roomToJoin;
+
+		public bool roomFull;
+
+		public bool roomNotAllowed;
+
+		private int turnValue;
+
+		private string turnType;
+
+		private GorillaSnapTurn gorillaTurn;
+
+		public string pttType;
+
+		public string currentQueue;
+
+		public bool allowedInCompetitive;
+
+		public string groupMapJoin;
+
+		public int groupMapJoinIndex;
+
+		public GorillaFriendCollider friendJoinCollider;
+
+		public GorillaNetworkJoinTrigger caveMapTrigger;
+
+		public GorillaNetworkJoinTrigger forestMapTrigger;
+
+		public GorillaNetworkJoinTrigger canyonMapTrigger;
+
+		public GorillaNetworkJoinTrigger cityMapTrigger;
+
+		public GorillaNetworkJoinTrigger mountainMapTrigger;
+
+		public GorillaNetworkJoinTrigger skyjungleMapTrigger;
+
+		public GorillaNetworkJoinTrigger basementMapTrigger;
+
+		public GorillaNetworkJoinTrigger beachMapTrigger;
+
+		public string voiceChatOn;
+
+		public ModeSelectButton[] modeSelectButtons;
+
+		public string currentGameMode;
+
+		public string version;
+
+		public string buildDate;
+
+		public string buildCode;
+
+		public bool disableParticles;
+
+		public float instrumentVolume;
+
+		public CreditsView creditsView;
+
+		private bool displaySupport;
+
+		public bool leftHanded;
+
+		public Action OnServerTimeUpdated;
+
+		public int systemUtilitySync { get; private set; }
+
+		public ComputerState currentState => stateStack.Peek();
+
+		public DateTime GetServerTime()
 		{
-			if (reliableState.wearablesPackedStates != value)
+			return startupTime + TimeSpan.FromSeconds(Time.realtimeSinceStartup);
+		}
+
+		private bool CheckInternetConnection()
+		{
+			return Application.internetReachability != NetworkReachability.NotReachable;
+		}
+
+		private void Awake()
+		{
+			offlineScoreboard.Initialize(scoreboardRenderer, wrongVersionMaterial);
+			screenText.Initialize(computerScreenRenderer, wrongVersionMaterial);
+			functionSelectText.Initialize(computerScreenRenderer, wrongVersionMaterial);
+			wallScreenText.Initialize(wallScreenRenderer, wrongVersionMaterial);
+			tutorialWallScreenText.Initialize(tutorialWallScreenRenderer, wrongVersionMaterial);
+			if (instance == null)
 			{
-				reliableState.wearablesPackedStates = value;
-				reliableState.SetIsDirty();
+				instance = this;
+				hasInstance = true;
+			}
+			else if (instance != this)
+			{
+				UnityEngine.Object.Destroy(base.gameObject);
+			}
+			systemUtilitySync = 1;
+			currentTextField = "";
+			roomToJoin = "";
+			redText = "";
+			blueText = "";
+			greenText = "";
+			currentName = "";
+			savedName = "";
+			SwitchState(ComputerState.Startup);
+			InitializeColorState();
+			InitializeNameState();
+			InitializeRoomState();
+			InitializeTurnState();
+			InitializeStartupState();
+			InitializeQueueState();
+			InitializeMicState();
+			InitializeGroupState();
+			InitializeVoiceState();
+			InitializeGameMode();
+			InitializeVisualsState();
+			InitializeCreditsState();
+			InitializeTimeState();
+			InitializeSupportState();
+		}
+
+		private IEnumerator Start()
+		{
+			yield return null;
+			if ((bool)BacktraceClient.Instance && includeUpdatedServerSynchTest == 1)
+			{
+				UnityEngine.Object.Destroy(BacktraceClient.Instance.gameObject);
 			}
 		}
-	}
 
-	public int LeftThrowableProjectileIndex
-	{
-		get
+		protected void OnDestroy()
 		{
-			return reliableState.lThrowableProjectileIndex;
-		}
-		set
-		{
-			if (reliableState.lThrowableProjectileIndex != value)
+			if (instance == this)
 			{
-				reliableState.lThrowableProjectileIndex = value;
-				reliableState.SetIsDirty();
+				hasInstance = false;
+				instance = null;
 			}
 		}
-	}
 
-	public int RightThrowableProjectileIndex
-	{
-		get
+		private void Update()
 		{
-			return reliableState.rThrowableProjectileIndex;
-		}
-		set
-		{
-			if (reliableState.rThrowableProjectileIndex != value)
+			stateUpdated = false;
+			if (!CheckInternetConnection())
 			{
-				reliableState.rThrowableProjectileIndex = value;
-				reliableState.SetIsDirty();
+				UpdateFailureText("NO WIFI OR LAN CONNECTION DETECTED.");
+				internetFailure = true;
+			}
+			else if (internetFailure)
+			{
+				RestoreFromFailureState();
+				UpdateScreen();
+			}
+			else if (isConnectedToMaster && Time.time > lastUpdateTime + updateCooldown)
+			{
+				lastUpdateTime = Time.time;
+				UpdateScreen();
 			}
 		}
-	}
 
-	public Color LeftThrowableProjectileColor
-	{
-		get
+		public void OnConnectedToMasterStuff()
 		{
-			return reliableState.lThrowableProjectileColor;
-		}
-		set
-		{
-			if (!reliableState.lThrowableProjectileColor.CompareAs255Unclamped(value))
+			if (!isConnectedToMaster)
 			{
-				reliableState.lThrowableProjectileColor = value;
-				reliableState.SetIsDirty();
-			}
-		}
-	}
-
-	public Color RightThrowableProjectileColor
-	{
-		get
-		{
-			return reliableState.rThrowableProjectileColor;
-		}
-		set
-		{
-			if (!reliableState.rThrowableProjectileColor.CompareAs255Unclamped(value))
-			{
-				reliableState.rThrowableProjectileColor = value;
-				reliableState.SetIsDirty();
-			}
-		}
-	}
-
-	private int RandomThrowableIndex
-	{
-		get
-		{
-			return reliableState.randomThrowableIndex;
-		}
-		set
-		{
-			if (reliableState.randomThrowableIndex != value)
-			{
-				reliableState.randomThrowableIndex = value;
-				reliableState.SetIsDirty();
-			}
-		}
-	}
-
-	public int SizeLayerMask
-	{
-		get
-		{
-			return reliableState.sizeLayerMask;
-		}
-		set
-		{
-			if (reliableState.sizeLayerMask != value)
-			{
-				reliableState.sizeLayerMask = value;
-				reliableState.SetIsDirty();
-			}
-		}
-	}
-
-	internal bool Initialized => initialized;
-
-	bool IUserCosmeticsCallback.PendingUpdate
-	{
-		get
-		{
-			return pendingCosmeticUpdate;
-		}
-		set
-		{
-			pendingCosmeticUpdate = value;
-		}
-	}
-
-	GuidedRefTargetIdSO IGuidedRefTarget.GuidedRefTargetId
-	{
-		get
-		{
-			_ = guidedRefTargetInfo.targetId == null;
-			return guidedRefTargetInfo.targetId;
-		}
-	}
-
-	UnityEngine.Object IGuidedRefTarget.GuidedRefTargetObject => this;
-
-	public int ActiveTransferrableObjectIndex(int idx)
-	{
-		return reliableState.activeTransferrableObjectIndex[idx];
-	}
-
-	public int ActiveTransferrableObjectIndexLength()
-	{
-		return reliableState.activeTransferrableObjectIndex.Length;
-	}
-
-	public void SetActiveTransferrableObjectIndex(int idx, int v)
-	{
-		if (reliableState.activeTransferrableObjectIndex[idx] != v)
-		{
-			reliableState.activeTransferrableObjectIndex[idx] = v;
-			reliableState.SetIsDirty();
-		}
-	}
-
-	public TransferrableObject.PositionState TransferrablePosStates(int idx)
-	{
-		return reliableState.transferrablePosStates[idx];
-	}
-
-	public void SetTransferrablePosStates(int idx, TransferrableObject.PositionState v)
-	{
-		if (reliableState.transferrablePosStates[idx] != v)
-		{
-			reliableState.transferrablePosStates[idx] = v;
-			reliableState.SetIsDirty();
-		}
-	}
-
-	public TransferrableObject.ItemStates TransferrableItemStates(int idx)
-	{
-		return reliableState.transferrableItemStates[idx];
-	}
-
-	public void SetTransferrableItemStates(int idx, TransferrableObject.ItemStates v)
-	{
-		if (reliableState.transferrableItemStates[idx] != v)
-		{
-			reliableState.transferrableItemStates[idx] = v;
-			reliableState.SetIsDirty();
-		}
-	}
-
-	public void SetTransferrableDockPosition(int idx, BodyDockPositions.DropPositions v)
-	{
-		if (reliableState.transferableDockPositions[idx] != v)
-		{
-			reliableState.transferableDockPositions[idx] = v;
-			reliableState.SetIsDirty();
-		}
-	}
-
-	public BodyDockPositions.DropPositions TransferrableDockPosition(int idx)
-	{
-		return reliableState.transferableDockPositions[idx];
-	}
-
-	public Color GetThrowableProjectileColor(bool isLeftHand)
-	{
-		if (!isLeftHand)
-		{
-			return RightThrowableProjectileColor;
-		}
-		return LeftThrowableProjectileColor;
-	}
-
-	public void SetThrowableProjectileColor(bool isLeftHand, Color color)
-	{
-		if (isLeftHand)
-		{
-			LeftThrowableProjectileColor = color;
-		}
-		else
-		{
-			RightThrowableProjectileColor = color;
-		}
-	}
-
-	public void SetRandomThrowableModelIndex(int randModelIndex)
-	{
-		RandomThrowableIndex = randModelIndex;
-	}
-
-	public int GetRandomThrowableModelIndex()
-	{
-		return RandomThrowableIndex;
-	}
-
-	private void Awake()
-	{
-		GuidedRefInitialize();
-		fxSettings = UnityEngine.Object.Instantiate(sharedFXSettings);
-		fxSettings.forLocalRig = isOfflineVRRig;
-		Dictionary<string, GameObject> dictionary = new Dictionary<string, GameObject>();
-		GameObject[] array = cosmetics;
-		GameObject value;
-		foreach (GameObject gameObject in array)
-		{
-			if (!dictionary.TryGetValue(gameObject.name, out value))
-			{
-				dictionary.Add(gameObject.name, gameObject);
-			}
-		}
-		array = overrideCosmetics;
-		foreach (GameObject gameObject2 in array)
-		{
-			if (dictionary.TryGetValue(gameObject2.name, out value) && value.name == gameObject2.name)
-			{
-				value.name = "OVERRIDDEN";
-			}
-		}
-		cosmetics = cosmetics.Concat(overrideCosmetics).ToArray();
-		cosmeticsObjectRegistry.Initialize(cosmetics);
-		lastPosition = base.transform.position;
-		SharedStart();
-	}
-
-	private void Start()
-	{
-	}
-
-	private void EnsureInstantiatedMaterial()
-	{
-		if (!didInstantiateMaterial)
-		{
-			materialsToChangeTo[0] = UnityEngine.Object.Instantiate(materialsToChangeTo[0]);
-			didInstantiateMaterial = true;
-		}
-	}
-
-	private void SharedStart()
-	{
-		if (isInitialized)
-		{
-			return;
-		}
-		isInitialized = true;
-		myBodyDockPositions = GetComponent<BodyDockPositions>();
-		reliableState.SharedStart(isOfflineVRRig, myBodyDockPositions);
-		Application.quitting += Quitting;
-		concatStringOfCosmeticsAllowed = "";
-		playerText.transform.parent.GetComponent<Canvas>().worldCamera = GorillaTagger.Instance.mainCamera.GetComponent<Camera>();
-		EnsureInstantiatedMaterial();
-		initialized = false;
-		currentState = TransferrableObject.PositionState.OnChest;
-		if (setMatIndex > -1 && setMatIndex < materialsToChangeTo.Length)
-		{
-			mainSkin.material = materialsToChangeTo[setMatIndex];
-		}
-		if (isOfflineVRRig)
-		{
-			CosmeticsController.instance.currentWornSet.LoadFromPlayerPreferences(CosmeticsController.instance);
-			if (Application.platform == RuntimePlatform.Android && spectatorSkin != null)
-			{
-				UnityEngine.Object.Destroy(spectatorSkin);
-			}
-			StartCoroutine(OccasionalUpdate());
-		}
-		else if (!isOfflineVRRig)
-		{
-			if (spectatorSkin != null)
-			{
-				UnityEngine.Object.Destroy(spectatorSkin);
-			}
-			head.syncPos = -headBodyOffset;
-		}
-		if (base.transform.parent == null)
-		{
-			base.transform.parent = GorillaParent.instance.transform;
-		}
-	}
-
-	private IEnumerator OccasionalUpdate()
-	{
-		while (true)
-		{
-			try
-			{
-				if (RoomSystem.JoinedRoom && PhotonNetwork.IsMasterClient && GameMode.ActiveNetworkHandler.IsNull())
+				isConnectedToMaster = true;
+				PlayFabClientAPI.ExecuteCloudScript(new ExecuteCloudScriptRequest
 				{
-					GameMode.LoadGameModeFromProperty();
+					FunctionName = "ReturnCurrentVersionNew",
+					FunctionParameter = new
+					{
+						CurrentVersion = PhotonNetworkController.Instance.GameVersionString,
+						UpdatedSynchTest = includeUpdatedServerSynchTest
+					}
+				}, OnReturnCurrentVersion, OnErrorShared);
+				if (startupMillis == 0L && !tryGetTimeAgain)
+				{
+					GetCurrentTime();
 				}
+				_ = Application.platform;
+				_ = 11;
+				SaveModAccountData();
 			}
-			catch
-			{
-			}
-			yield return new WaitForSeconds(1f);
 		}
-	}
 
-	public bool IsItemAllowed(string itemName)
-	{
-		if (itemName == "Slingshot")
+		public void PressButton(GorillaKeyboardButton buttonPressed)
 		{
-			if (PhotonNetwork.InRoom && GorillaGameManager.instance is GorillaBattleManager)
+			switch (currentState)
 			{
-				return true;
+			case ComputerState.Startup:
+				ProcessStartupState(buttonPressed);
+				break;
+			case ComputerState.Color:
+				ProcessColorState(buttonPressed);
+				break;
+			case ComputerState.Room:
+				ProcessRoomState(buttonPressed);
+				break;
+			case ComputerState.Name:
+				ProcessNameState(buttonPressed);
+				break;
+			case ComputerState.Turn:
+				ProcessTurnState(buttonPressed);
+				break;
+			case ComputerState.Mic:
+				ProcessMicState(buttonPressed);
+				break;
+			case ComputerState.Queue:
+				ProcessQueueState(buttonPressed);
+				break;
+			case ComputerState.Group:
+				ProcessGroupState(buttonPressed);
+				break;
+			case ComputerState.Voice:
+				ProcessVoiceState(buttonPressed);
+				break;
+			case ComputerState.Credits:
+				ProcessCreditsState(buttonPressed);
+				break;
+			case ComputerState.Support:
+				ProcessSupportState(buttonPressed);
+				break;
+			case ComputerState.Visuals:
+				ProcessVisualsState(buttonPressed);
+				break;
+			case ComputerState.NameWarning:
+				ProcessNameWarningState(buttonPressed);
+				break;
 			}
-			return false;
+			buttonPressed.GetComponent<MeshRenderer>().material = pressedMaterial;
+			buttonPressed.pressTime = Time.time;
+			StartCoroutine(ButtonColorUpdate(buttonPressed));
 		}
-		if (concatStringOfCosmeticsAllowed == null)
-		{
-			return false;
-		}
-		if (concatStringOfCosmeticsAllowed.Contains(itemName))
-		{
-			return true;
-		}
-		bool canTryOn = CosmeticsController.instance.GetItemFromDict(itemName).canTryOn;
-		if (inTryOnRoom && canTryOn)
-		{
-			return true;
-		}
-		return false;
-	}
 
-	private void LateUpdate()
-	{
-		base.transform.localScale = Vector3.one * scaleFactor;
-		if (isOfflineVRRig)
+		private IEnumerator ButtonColorUpdate(GorillaKeyboardButton button)
 		{
-			if (GorillaGameManager.instance != null)
+			yield return new WaitForSeconds(buttonFadeTime);
+			if (button.pressTime != 0f && Time.time > buttonFadeTime + button.pressTime)
 			{
-				speedArray = GorillaGameManager.instance.LocalPlayerSpeed();
-				GorillaLocomotion.Player.Instance.jumpMultiplier = speedArray[1];
-				GorillaLocomotion.Player.Instance.maxJumpSpeed = speedArray[0];
+				button.GetComponent<MeshRenderer>().material = unpressedMaterial;
+				button.pressTime = 0f;
+			}
+		}
+
+		private void InitializeStartupState()
+		{
+		}
+
+		private void InitializeRoomState()
+		{
+		}
+
+		private void InitializeColorState()
+		{
+			redValue = PlayerPrefs.GetFloat("redValue", 0f);
+			greenValue = PlayerPrefs.GetFloat("greenValue", 0f);
+			blueValue = PlayerPrefs.GetFloat("blueValue", 0f);
+			colorCursorLine = 0;
+			GorillaTagger.Instance.UpdateColor(redValue, greenValue, blueValue);
+		}
+
+		private void InitializeNameState()
+		{
+			savedName = PlayerPrefs.GetString("playerName", "gorilla");
+			PhotonNetwork.LocalPlayer.NickName = savedName;
+			currentName = savedName;
+			exactOneWeek = exactOneWeekFile.text.Split('\n');
+			anywhereOneWeek = anywhereOneWeekFile.text.Split('\n');
+			anywhereTwoWeek = anywhereTwoWeekFile.text.Split('\n');
+			for (int i = 0; i < exactOneWeek.Length; i++)
+			{
+				exactOneWeek[i] = exactOneWeek[i].ToLower().TrimEnd('\r', '\n');
+			}
+			for (int j = 0; j < anywhereOneWeek.Length; j++)
+			{
+				anywhereOneWeek[j] = anywhereOneWeek[j].ToLower().TrimEnd('\r', '\n');
+			}
+			for (int k = 0; k < anywhereTwoWeek.Length; k++)
+			{
+				anywhereTwoWeek[k] = anywhereTwoWeek[k].ToLower().TrimEnd('\r', '\n');
+			}
+		}
+
+		private void InitializeTurnState()
+		{
+			gorillaTurn = GorillaTagger.Instance.GetComponent<GorillaSnapTurn>();
+			string defaultValue = ((Application.platform == RuntimePlatform.Android) ? "NONE" : "SNAP");
+			turnType = PlayerPrefs.GetString("stickTurning", defaultValue);
+			turnValue = PlayerPrefs.GetInt("turnFactor", 4);
+			gorillaTurn.ChangeTurnMode(turnType, turnValue);
+		}
+
+		private void InitializeMicState()
+		{
+			pttType = PlayerPrefs.GetString("pttType", "ALL CHAT");
+		}
+
+		private void InitializeQueueState()
+		{
+			currentQueue = PlayerPrefs.GetString("currentQueue", "DEFAULT");
+			allowedInCompetitive = PlayerPrefs.GetInt("allowedInCompetitive", 0) == 1;
+			if (!allowedInCompetitive && currentQueue == "COMPETITIVE")
+			{
+				PlayerPrefs.SetString("currentQueue", "DEFAULT");
+				PlayerPrefs.Save();
+				currentQueue = "DEFAULT";
+			}
+		}
+
+		private void InitializeGroupState()
+		{
+			groupMapJoin = PlayerPrefs.GetString("groupMapJoin", "FOREST");
+			groupMapJoinIndex = PlayerPrefs.GetInt("groupMapJoinIndex", 0);
+			allowedMapsToJoin = friendJoinCollider.myAllowedMapsToJoin;
+		}
+
+		private void InitializeVoiceState()
+		{
+			voiceChatOn = PlayerPrefs.GetString("voiceChatOn", "TRUE");
+		}
+
+		private void InitializeGameMode()
+		{
+			currentGameMode = PlayerPrefs.GetString("currentGameMode", "INFECTION");
+			if (currentGameMode != "CASUAL" && currentGameMode != "INFECTION" && currentGameMode != "HUNT" && currentGameMode != "BATTLE")
+			{
+				PlayerPrefs.SetString("currentGameMode", "INFECTION");
+				PlayerPrefs.Save();
+				currentGameMode = "INFECTION";
+			}
+			leftHanded = PlayerPrefs.GetInt("leftHanded", 0) == 1;
+			OnModeSelectButtonPress(currentGameMode, leftHanded);
+			GameModePages.SetSelectedGameModeShared(currentGameMode);
+		}
+
+		private void InitializeCreditsState()
+		{
+		}
+
+		private void InitializeTimeState()
+		{
+			BetterDayNightManager.instance.currentSetting = TimeSettings.Normal;
+		}
+
+		private void InitializeSupportState()
+		{
+			displaySupport = false;
+		}
+
+		private void InitializeVisualsState()
+		{
+			disableParticles = PlayerPrefs.GetString("disableParticles", "FALSE") == "TRUE";
+			GorillaTagger.Instance.ShowCosmeticParticles(!disableParticles);
+			instrumentVolume = PlayerPrefs.GetFloat("instrumentVolume", 0.1f);
+		}
+
+		private void SwitchState(ComputerState newState, bool clearStack = true)
+		{
+			if (clearStack)
+			{
+				stateStack.Clear();
+			}
+			stateStack.Push(newState);
+			UpdateScreen();
+		}
+
+		private void PopState()
+		{
+			if (stateStack.Count <= 1)
+			{
+				Debug.LogError("Can't pop into an empty stack");
+				return;
+			}
+			stateStack.Pop();
+			UpdateScreen();
+		}
+
+		private void SwitchToColorState()
+		{
+			blueText = Mathf.Floor(blueValue * 9f).ToString();
+			redText = Mathf.Floor(redValue * 9f).ToString();
+			greenText = Mathf.Floor(greenValue * 9f).ToString();
+			SwitchState(ComputerState.Color);
+		}
+
+		private void SwitchToRoomState()
+		{
+			SwitchState(ComputerState.Room);
+		}
+
+		private void SwitchToNameState()
+		{
+			SwitchState(ComputerState.Name);
+		}
+
+		private void SwitchToTurnState()
+		{
+			SwitchState(ComputerState.Turn);
+		}
+
+		private void SwitchToMicState()
+		{
+			SwitchState(ComputerState.Mic);
+		}
+
+		private void SwitchToQueueState()
+		{
+			SwitchState(ComputerState.Queue);
+		}
+
+		private void SwitchToGroupState()
+		{
+			SwitchState(ComputerState.Group);
+		}
+
+		private void SwitchToVoiceState()
+		{
+			SwitchState(ComputerState.Voice);
+		}
+
+		private void SwitchToCreditsState()
+		{
+			SwitchState(ComputerState.Credits);
+		}
+
+		private void SwitchToSupportState()
+		{
+			SwitchState(ComputerState.Support);
+		}
+
+		private void SwitchToVisualsState()
+		{
+			SwitchState(ComputerState.Visuals);
+		}
+
+		private void SwitchToWarningState()
+		{
+			warningConfirmationInputString = string.Empty;
+			SwitchState(ComputerState.NameWarning, clearStack: false);
+		}
+
+		private void SwitchToLoadingState()
+		{
+			SwitchState(ComputerState.Loading, clearStack: false);
+		}
+
+		private void ProcessStartupState(GorillaKeyboardButton buttonPressed)
+		{
+			_ = buttonPressed.characterString;
+			SwitchToRoomState();
+			UpdateScreen();
+		}
+
+		private void ProcessColorState(GorillaKeyboardButton buttonPressed)
+		{
+			if (int.TryParse(buttonPressed.characterString, out var result))
+			{
+				switch (colorCursorLine)
+				{
+				case 0:
+					redText = result.ToString();
+					break;
+				case 1:
+					greenText = result.ToString();
+					break;
+				case 2:
+					blueText = result.ToString();
+					break;
+				}
+				if (int.TryParse(redText, out var result2))
+				{
+					redValue = (float)result2 / 9f;
+				}
+				if (int.TryParse(greenText, out result2))
+				{
+					greenValue = (float)result2 / 9f;
+				}
+				if (int.TryParse(blueText, out result2))
+				{
+					blueValue = (float)result2 / 9f;
+				}
+				PlayerPrefs.SetFloat("redValue", redValue);
+				PlayerPrefs.SetFloat("greenValue", greenValue);
+				PlayerPrefs.SetFloat("blueValue", blueValue);
+				GorillaTagger.Instance.UpdateColor(redValue, greenValue, blueValue);
+				PlayerPrefs.Save();
+				if (PhotonNetwork.InRoom)
+				{
+					GorillaTagger.Instance.myVRRig.RPC("InitializeNoobMaterial", RpcTarget.All, redValue, greenValue, blueValue, leftHanded);
+				}
 			}
 			else
 			{
-				GorillaLocomotion.Player.Instance.jumpMultiplier = 1.1f;
-				GorillaLocomotion.Player.Instance.maxJumpSpeed = 6.5f;
-			}
-			scaleFactor = GorillaLocomotion.Player.Instance.scale;
-			base.transform.localScale = Vector3.one * scaleFactor;
-			base.transform.eulerAngles = new Vector3(0f, mainCamera.transform.rotation.eulerAngles.y, 0f);
-			syncPos = mainCamera.transform.position + headConstraint.rotation * head.trackingPositionOffset * scaleFactor + base.transform.rotation * headBodyOffset * scaleFactor;
-			base.transform.position = syncPos;
-			head.MapMine(scaleFactor, playerOffsetTransform);
-			rightHand.MapMine(scaleFactor, playerOffsetTransform);
-			leftHand.MapMine(scaleFactor, playerOffsetTransform);
-			rightIndex.MapMyFinger(lerpValueFingers);
-			rightMiddle.MapMyFinger(lerpValueFingers);
-			rightThumb.MapMyFinger(lerpValueFingers);
-			leftIndex.MapMyFinger(lerpValueFingers);
-			leftMiddle.MapMyFinger(lerpValueFingers);
-			leftThumb.MapMyFinger(lerpValueFingers);
-			if (GorillaTagger.Instance.loadedDeviceName == "Oculus")
-			{
-				mainSkin.enabled = (OVRManager.hasInputFocus ? true : false);
-			}
-			mainSkin.enabled = !GorillaLocomotion.Player.Instance.inOverlay;
-		}
-		else
-		{
-			if (voiceAudio != null)
-			{
-				float num = (GorillaTagger.Instance.offlineVRRig.transform.localScale.x - base.transform.localScale.x) / pitchScale + pitchOffset;
-				float num2 = (UsingHauntedRing ? HauntedRingVoicePitch : num);
-				num2 = (IsHaunted ? HauntedVoicePitch : num2);
-				if (!Mathf.Approximately(voiceAudio.pitch, num2))
+				switch (buttonPressed.characterString)
 				{
-					voiceAudio.pitch = num2;
+				case "up":
+					SwitchToNameState();
+					break;
+				case "down":
+					SwitchToTurnState();
+					break;
+				case "option1":
+					colorCursorLine = 0;
+					break;
+				case "option2":
+					colorCursorLine = 1;
+					break;
+				case "option3":
+					colorCursorLine = 2;
+					break;
 				}
-				bool isHaunted = GorillaTagger.Instance.offlineVRRig.IsHaunted;
-				if (isHaunted != playerWasHaunted)
+			}
+			UpdateScreen();
+		}
+
+		public void ProcessNameState(GorillaKeyboardButton buttonPressed)
+		{
+			switch (buttonPressed.characterString)
+			{
+			case "up":
+				SwitchToRoomState();
+				break;
+			case "down":
+				SwitchToColorState();
+				break;
+			case "enter":
+				if (currentName != savedName && currentName != "")
 				{
-					if (isHaunted)
+					CheckAutoBanList(currentName, forRoom: false);
+				}
+				break;
+			case "delete":
+				if (currentName.Length > 0)
+				{
+					currentName = currentName.Substring(0, currentName.Length - 1);
+				}
+				break;
+			default:
+				if (currentName.Length < 12 && buttonPressed.characterString.Length == 1)
+				{
+					currentName += buttonPressed.characterString;
+				}
+				break;
+			}
+			UpdateScreen();
+		}
+
+		private void ProcessRoomState(GorillaKeyboardButton buttonPressed)
+		{
+			switch (buttonPressed.characterString)
+			{
+			case "up":
+				SwitchToSupportState();
+				break;
+			case "down":
+				SwitchToNameState();
+				break;
+			case "option1":
+				PhotonNetworkController.Instance.AttemptDisconnect();
+				break;
+			case "enter":
+				if (roomToJoin != "")
+				{
+					CheckAutoBanList(roomToJoin, forRoom: true);
+				}
+				break;
+			case "delete":
+				if (roomToJoin.Length > 0)
+				{
+					roomToJoin = roomToJoin.Substring(0, roomToJoin.Length - 1);
+				}
+				break;
+			default:
+				if (roomToJoin.Length < 10)
+				{
+					roomToJoin += buttonPressed.characterString;
+				}
+				break;
+			case "option2":
+			case "option3":
+				break;
+			}
+			UpdateScreen();
+		}
+
+		private void ProcessTurnState(GorillaKeyboardButton buttonPressed)
+		{
+			if (int.TryParse(buttonPressed.characterString, out var result))
+			{
+				turnValue = result;
+				PlayerPrefs.SetInt("turnFactor", turnValue);
+				PlayerPrefs.Save();
+				gorillaTurn.ChangeTurnMode(turnType, turnValue);
+			}
+			else
+			{
+				switch (buttonPressed.characterString)
+				{
+				case "up":
+					SwitchToColorState();
+					break;
+				case "down":
+					SwitchToMicState();
+					break;
+				case "option1":
+					turnType = "SNAP";
+					PlayerPrefs.SetString("stickTurning", turnType);
+					PlayerPrefs.Save();
+					gorillaTurn.ChangeTurnMode(turnType, turnValue);
+					break;
+				case "option2":
+					turnType = "SMOOTH";
+					PlayerPrefs.SetString("stickTurning", turnType);
+					PlayerPrefs.Save();
+					gorillaTurn.ChangeTurnMode(turnType, turnValue);
+					break;
+				case "option3":
+					turnType = "NONE";
+					PlayerPrefs.SetString("stickTurning", turnType);
+					PlayerPrefs.Save();
+					gorillaTurn.ChangeTurnMode(turnType, turnValue);
+					break;
+				}
+			}
+			UpdateScreen();
+		}
+
+		private void ProcessMicState(GorillaKeyboardButton buttonPressed)
+		{
+			switch (buttonPressed.characterString)
+			{
+			case "up":
+				SwitchToTurnState();
+				break;
+			case "down":
+				SwitchToQueueState();
+				break;
+			case "option1":
+				pttType = "ALL CHAT";
+				PlayerPrefs.SetString("pttType", pttType);
+				PlayerPrefs.Save();
+				break;
+			case "option2":
+				pttType = "PUSH TO TALK";
+				PlayerPrefs.SetString("pttType", pttType);
+				PlayerPrefs.Save();
+				break;
+			case "option3":
+				pttType = "PUSH TO MUTE";
+				PlayerPrefs.SetString("pttType", pttType);
+				PlayerPrefs.Save();
+				break;
+			}
+			UpdateScreen();
+		}
+
+		private void ProcessQueueState(GorillaKeyboardButton buttonPressed)
+		{
+			switch (buttonPressed.characterString)
+			{
+			case "up":
+				SwitchToMicState();
+				break;
+			case "down":
+				SwitchToGroupState();
+				break;
+			case "option1":
+				currentQueue = "DEFAULT";
+				PlayerPrefs.SetString("currentQueue", currentQueue);
+				PlayerPrefs.Save();
+				break;
+			case "option2":
+				currentQueue = "MINIGAMES";
+				PlayerPrefs.SetString("currentQueue", currentQueue);
+				PlayerPrefs.Save();
+				break;
+			case "option3":
+				if (allowedInCompetitive)
+				{
+					currentQueue = "COMPETITIVE";
+					PlayerPrefs.SetString("currentQueue", currentQueue);
+					PlayerPrefs.Save();
+				}
+				break;
+			}
+			UpdateScreen();
+		}
+
+		private void ProcessGroupState(GorillaKeyboardButton buttonPressed)
+		{
+			switch (buttonPressed.characterString)
+			{
+			case "up":
+				SwitchToQueueState();
+				break;
+			case "down":
+				SwitchToVoiceState();
+				break;
+			case "1":
+				groupMapJoin = "FOREST";
+				groupMapJoinIndex = 0;
+				PlayerPrefs.SetString("groupMapJoin", groupMapJoin);
+				PlayerPrefs.SetInt("groupMapJoinIndex", groupMapJoinIndex);
+				PlayerPrefs.Save();
+				break;
+			case "2":
+				groupMapJoin = "CAVE";
+				groupMapJoinIndex = 1;
+				PlayerPrefs.SetString("groupMapJoin", groupMapJoin);
+				PlayerPrefs.SetInt("groupMapJoinIndex", groupMapJoinIndex);
+				PlayerPrefs.Save();
+				break;
+			case "3":
+				groupMapJoin = "CANYON";
+				groupMapJoinIndex = 2;
+				PlayerPrefs.SetString("groupMapJoin", groupMapJoin);
+				PlayerPrefs.SetInt("groupMapJoinIndex", groupMapJoinIndex);
+				PlayerPrefs.Save();
+				break;
+			case "4":
+				groupMapJoin = "CITY";
+				groupMapJoinIndex = 3;
+				PlayerPrefs.SetString("groupMapJoin", groupMapJoin);
+				PlayerPrefs.SetInt("groupMapJoinIndex", groupMapJoinIndex);
+				PlayerPrefs.Save();
+				break;
+			case "enter":
+				OnGroupJoinButtonPress(Mathf.Min(allowedMapsToJoin.Length - 1, groupMapJoinIndex), friendJoinCollider);
+				break;
+			}
+			roomFull = false;
+			UpdateScreen();
+		}
+
+		private void ProcessVoiceState(GorillaKeyboardButton buttonPressed)
+		{
+			switch (buttonPressed.characterString)
+			{
+			case "up":
+				SwitchToGroupState();
+				break;
+			case "down":
+				SwitchToVisualsState();
+				break;
+			case "option1":
+				voiceChatOn = "TRUE";
+				PlayerPrefs.SetString("voiceChatOn", voiceChatOn);
+				PlayerPrefs.Save();
+				RigContainer.RefreshAllRigVoices();
+				break;
+			case "option2":
+				voiceChatOn = "FALSE";
+				PlayerPrefs.SetString("voiceChatOn", voiceChatOn);
+				PlayerPrefs.Save();
+				RigContainer.RefreshAllRigVoices();
+				break;
+			}
+			UpdateScreen();
+		}
+
+		private void ProcessVisualsState(GorillaKeyboardButton buttonPressed)
+		{
+			if (int.TryParse(buttonPressed.characterString, out var result))
+			{
+				instrumentVolume = (float)result / 50f;
+				PlayerPrefs.SetFloat("instrumentVolume", instrumentVolume);
+				PlayerPrefs.Save();
+			}
+			else
+			{
+				switch (buttonPressed.characterString)
+				{
+				case "up":
+					SwitchToVoiceState();
+					break;
+				case "down":
+					SwitchToCreditsState();
+					break;
+				case "option1":
+					disableParticles = false;
+					PlayerPrefs.SetString("disableParticles", "FALSE");
+					PlayerPrefs.Save();
+					GorillaTagger.Instance.ShowCosmeticParticles(!disableParticles);
+					break;
+				case "option2":
+					disableParticles = true;
+					PlayerPrefs.SetString("disableParticles", "TRUE");
+					PlayerPrefs.Save();
+					GorillaTagger.Instance.ShowCosmeticParticles(!disableParticles);
+					break;
+				}
+			}
+			UpdateScreen();
+		}
+
+		private void ProcessCreditsState(GorillaKeyboardButton buttonPressed)
+		{
+			switch (buttonPressed.characterString)
+			{
+			case "up":
+				SwitchToVisualsState();
+				break;
+			case "down":
+				SwitchToSupportState();
+				break;
+			case "enter":
+				creditsView.ProcessButtonPress(buttonPressed);
+				break;
+			}
+			UpdateScreen();
+		}
+
+		private void ProcessSupportState(GorillaKeyboardButton buttonPressed)
+		{
+			switch (buttonPressed.characterString)
+			{
+			case "up":
+				displaySupport = false;
+				SwitchToCreditsState();
+				break;
+			case "down":
+				displaySupport = false;
+				SwitchToRoomState();
+				break;
+			case "enter":
+				displaySupport = true;
+				break;
+			}
+			UpdateScreen();
+		}
+
+		private void ProcessNameWarningState(GorillaKeyboardButton buttonPressed)
+		{
+			if (warningConfirmationInputString.ToLower() == "yes")
+			{
+				PopState();
+			}
+			else
+			{
+				switch (buttonPressed.characterString)
+				{
+				case "delete":
+					if (warningConfirmationInputString.Length > 0)
 					{
-						nonHauntedVolume = voiceAudio.volume;
-						voiceAudio.volume = HauntedHearingVolume;
+						warningConfirmationInputString = warningConfirmationInputString.Substring(0, warningConfirmationInputString.Length - 1);
+					}
+					break;
+				default:
+					if (warningConfirmationInputString.Length < 3)
+					{
+						warningConfirmationInputString += buttonPressed.characterString;
+					}
+					break;
+				case "up":
+				case "down":
+				case "option1":
+				case "option2":
+				case "option3":
+				case "enter":
+					break;
+				}
+			}
+			UpdateScreen();
+		}
+
+		public void UpdateScreen()
+		{
+			if (PhotonNetworkController.Instance != null && !PhotonNetworkController.Instance.wrongVersion)
+			{
+				UpdateFunctionScreen();
+				switch (currentState)
+				{
+				case ComputerState.Startup:
+					screenText.Text = "GORILLA OS\n\n" + PhotonNetworkController.Instance.TotalUsers() + " PLAYERS ONLINE\n\n" + usersBanned + " USERS BANNED YESTERDAY\n\nPRESS ANY KEY TO BEGIN";
+					break;
+				case ComputerState.Color:
+				{
+					screenText.Text = "USE THE OPTIONS BUTTONS TO SELECT THE COLOR TO UPDATE, THEN PRESS 0-9 TO SET A NEW VALUE.";
+					GorillaText gorillaText6 = screenText;
+					gorillaText6.Text = gorillaText6.Text + "\n\n  RED: " + Mathf.FloorToInt(redValue * 9f) + ((colorCursorLine == 0) ? "<--" : "");
+					GorillaText gorillaText7 = screenText;
+					gorillaText7.Text = gorillaText7.Text + "\n\nGREEN: " + Mathf.FloorToInt(greenValue * 9f) + ((colorCursorLine == 1) ? "<--" : "");
+					GorillaText gorillaText8 = screenText;
+					gorillaText8.Text = gorillaText8.Text + "\n\n BLUE: " + Mathf.FloorToInt(blueValue * 9f) + ((colorCursorLine == 2) ? "<--" : "");
+					break;
+				}
+				case ComputerState.Room:
+				{
+					screenText.Text = "PRESS ENTER TO JOIN OR CREATE A CUSTOM ROOM WITH THE ENTERED CODE. PRESS OPTION 1 TO DISCONNECT FROM THE CURRENT ROOM.\n\nCURRENT ROOM: ";
+					if (PhotonNetwork.InRoom)
+					{
+						screenText.Text += PhotonNetwork.CurrentRoom.Name;
+						GorillaText gorillaText3 = screenText;
+						gorillaText3.Text = gorillaText3.Text + "\n\nPLAYERS IN ROOM: " + PhotonNetwork.CurrentRoom.PlayerCount;
 					}
 					else
 					{
-						voiceAudio.volume = nonHauntedVolume;
+						screenText.Text += "-NOT IN ROOM-";
+						GorillaText gorillaText4 = screenText;
+						gorillaText4.Text = gorillaText4.Text + "\n\nPLAYERS ONLINE: " + PhotonNetworkController.Instance.TotalUsers();
 					}
-					playerWasHaunted = isHaunted;
-				}
-			}
-			if (Time.time > timeSpawned + doNotLerpConstant)
-			{
-				base.transform.position = Vector3.Lerp(base.transform.position, syncPos, lerpValueBody * 0.66f);
-				if ((bool)currentRopeSwing && (bool)currentRopeSwingTarget)
-				{
-					Vector3 vector = ((!grabbedRopeIsLeft) ? (currentRopeSwingTarget.position - rightHandTransform.position) : (currentRopeSwingTarget.position - leftHandTransform.position));
-					if (shouldLerpToRope)
+					GorillaText gorillaText5 = screenText;
+					gorillaText5.Text = gorillaText5.Text + "\n\nROOM TO JOIN: " + roomToJoin;
+					if (roomFull)
 					{
-						base.transform.position += Vector3.Lerp(Vector3.zero, vector, lastRopeGrabTimer * 4f);
-						if (lastRopeGrabTimer < 1f)
-						{
-							lastRopeGrabTimer += Time.deltaTime;
-						}
+						screenText.Text += "\n\nROOM FULL. JOIN ROOM FAILED.";
+					}
+					else if (roomNotAllowed)
+					{
+						screenText.Text += "\n\nCANNOT JOIN ROOM TYPE FROM HERE.";
+					}
+					break;
+				}
+				case ComputerState.Name:
+				{
+					screenText.Text = "PRESS ENTER TO CHANGE YOUR NAME TO THE ENTERED NEW NAME.\n\nCURRENT NAME: " + savedName;
+					GorillaText gorillaText2 = screenText;
+					gorillaText2.Text = gorillaText2.Text + "\n\n    NEW NAME: " + currentName;
+					break;
+				}
+				case ComputerState.Turn:
+					screenText.Text = "PRESS OPTION 1 TO USE SNAP TURN. PRESS OPTION 2 TO USE SMOOTH TURN. PRESS OPTION 3 TO USE NO ARTIFICIAL TURNING. PRESS THE NUMBER KEYS TO CHOOSE A TURNING SPEED.\n CURRENT TURN TYPE: " + turnType + "\nCURRENT TURN SPEED: " + turnValue;
+					break;
+				case ComputerState.Queue:
+					if (allowedInCompetitive)
+					{
+						screenText.Text = "THIS OPTION AFFECTS WHO YOU PLAY WITH. DEFAULT IS FOR ANYONE TO PLAY NORMALLY. MINIGAMES IS FOR PEOPLE LOOKING TO PLAY WITH THEIR OWN MADE UP RULES.COMPETITIVE IS FOR PLAYERS WHO WANT TO PLAY THE GAME AND TRY AS HARD AS THEY CAN. PRESS OPTION 1 FOR DEFAULT, OPTION 2 FOR MINIGAMES, OR OPTION 3 FOR COMPETITIVE.\n\nCURRENT QUEUE: " + currentQueue;
 					}
 					else
 					{
-						base.transform.position += vector;
+						screenText.Text = "THIS OPTION AFFECTS WHO YOU PLAY WITH. DEFAULT IS FOR ANYONE TO PLAY NORMALLY. MINIGAMES IS FOR PEOPLE LOOKING TO PLAY WITH THEIR OWN MADE UP RULES.BEAT THE OBSTACLE COURSE IN CITY TO ALLOW COMPETITIVE PLAY. PRESS OPTION 1 FOR DEFAULT, OR OPTION 2 FOR MINIGAMES\n\nCURRENT QUEUE: " + currentQueue;
 					}
-				}
-				else if (currentHoldParent != null)
+					break;
+				case ComputerState.Mic:
+					screenText.Text = "CHOOSE ALL CHAT, PUSH TO TALK, OR PUSH TO MUTE. THE BUTTONS FOR PUSH TO TALK AND PUSH TO MUTE ARE ANY OF THE FACE BUTTONS.\nPRESS OPTION 1 TO CHOOSE ALL CHAT.\nPRESS OPTION 2 TO CHOOSE PUSH TO TALK.\nPRESS OPTION 3 TO CHOOSE PUSH TO MUTE.\n\nCURRENT MIC SETTING: " + pttType;
+					break;
+				case ComputerState.Group:
+					if (allowedMapsToJoin.Length == 1)
+					{
+						screenText.Text = "USE THIS TO JOIN A PUBLIC ROOM WITH A GROUP OF FRIENDS. GET EVERYONE IN A PRIVATE ROOM. PRESS THE NUMBER KEYS TO SELECT THE MAP. 1 FOR " + allowedMapsToJoin[Mathf.Min(allowedMapsToJoin.Length - 1, groupMapJoinIndex)].ToUpper() + ". WHILE EVERYONE IS SITTING NEXT TO THE COMPUTER, PRESS ENTER. YOU WILL ALL JOIN A PUBLIC ROOM TOGETHER AS LONG AS EVERYONE IS NEXT TO THE COMPUTER.\nCURRENT MAP SELECTION : " + allowedMapsToJoin[Mathf.Min(allowedMapsToJoin.Length - 1, groupMapJoinIndex)].ToUpper();
+					}
+					else
+					{
+						screenText.Text = "USE THIS TO JOIN A PUBLIC ROOM WITH A GROUP OF FRIENDS. GET EVERYONE IN A PRIVATE ROOM. PRESS THE NUMBER KEYS TO SELECT THE MAP. 1 FOR FOREST, 2 FOR CAVE, AND 3 FOR CANYON, AND 4 FOR CITY. WHILE EVERYONE IS SITTING NEXT TO THE COMPUTER, PRESS ENTER. YOU WILL ALL JOIN A PUBLIC ROOM TOGETHER AS LONG AS EVERYONE IS NEXT TO THE COMPUTER.\nCURRENT MAP SELECTION : " + allowedMapsToJoin[Mathf.Min(allowedMapsToJoin.Length - 1, groupMapJoinIndex)].ToUpper();
+					}
+					break;
+				case ComputerState.Voice:
+					screenText.Text = "USE THIS TO ENABLE OR DISABLE VOICE CHAT.\nPRESS OPTION 1 TO ENABLE VOICE CHAT.\nPRESS OPTION 2 TO DISABLE VOICE CHAT.\n\nVOICE CHAT ON: " + voiceChatOn;
+					break;
+				case ComputerState.Visuals:
+					screenText.Text = "UPDATE ITEMS SETTINGS. PRESS OPTION 1 TO ENABLE ITEM PARTICLES. PRESS OPTION 2 TO DISABLE ITEM PARTICLES. PRESS 1-10 TO CHANGE INSTRUMENT VOLUME FOR OTHER PLAYERS.\n\nITEM PARTICLES ON: " + (disableParticles ? "FALSE" : "TRUE") + "\nINSTRUMENT VOLUME: " + Mathf.CeilToInt(instrumentVolume * 50f);
+					break;
+				case ComputerState.Credits:
+					screenText.Text = creditsView.GetScreenText();
+					break;
+				case ComputerState.Time:
+					screenText.Text = "UPDATE TIME SETTINGS. (LOCALLY ONLY). \nPRESS OPTION 1 FOR NORMAL MODE. \nPRESS OPTION 2 FOR STATIC MODE. \nPRESS 1-10 TO CHANGE TIME OF DAY. \nCURRENT MODE: " + BetterDayNightManager.instance.currentSetting.ToString().ToUpper() + ". \nTIME OF DAY: " + BetterDayNightManager.instance.currentTimeOfDay.ToUpper() + ". \n";
+					break;
+				case ComputerState.Support:
+					if (displaySupport)
+					{
+						string text = "OCULUS PC";
+						text = "STEAM";
+						screenText.Text = "SUPPORT\n\nPLAYERID   " + PlayFabAuthenticator.instance._playFabPlayerIdCache + "\nVERSION    " + version.ToUpper() + "\nPLATFORM   " + text + "\nBUILD DATE " + buildDate + "\n";
+					}
+					else
+					{
+						screenText.Text = "SUPPORT\n\n";
+						screenText.Text += "PRESS ENTER TO DISPLAY SUPPORT AND ACCOUNT INFORMATION\n\n\n\n";
+						screenText.Text += "<color=red>DO NOT SHARE ACCOUNT INFORMATION WITH ANYONE OTHER ";
+						screenText.Text += "THAN ANOTHER AXIOM SUPPORT</color>";
+					}
+					break;
+				case ComputerState.NameWarning:
 				{
-					base.transform.position += currentHoldParent.TransformPoint(grabbedRopeOffset) - (grabbedRopeIsLeft ? leftHandTransform : rightHandTransform).position;
+					screenText.Text = "<color=red>WARNING: PLEASE CHOOSE A BETTER NAME\n\nENTERING ANOTHER BAD NAME WILL RESULT IN A BAN</color>";
+					if (warningConfirmationInputString.ToLower() == "yes")
+					{
+						screenText.Text += "\n\nPRESS ANY KEY TO CONTINUE";
+						break;
+					}
+					GorillaText gorillaText = screenText;
+					gorillaText.Text = gorillaText.Text + "\n\nTYPE 'YES' TO CONFIRM: " + warningConfirmationInputString;
+					break;
+				}
+				case ComputerState.Loading:
+					screenText.Text = "LOADING...";
+					break;
+				}
+			}
+			if (PhotonNetwork.InRoom)
+			{
+				if (GameMode.ActiveGameMode.IsNotNull())
+				{
+					currentGameModeText.text = "CURRENT MODE\n" + GameMode.ActiveGameMode.GameModeName();
+				}
+				else
+				{
+					currentGameModeText.text = "CURRENT MODE\nERROR";
 				}
 			}
 			else
 			{
-				base.transform.position = syncPos;
+				currentGameModeText.text = "CURRENT MODE\n-NOT IN ROOM-";
 			}
-			base.transform.rotation = Quaternion.Lerp(base.transform.rotation, syncRotation, lerpValueBody);
-			base.transform.position = SanitizeVector3(base.transform.position);
-			base.transform.rotation = SanitizeQuaternion(base.transform.rotation);
-			head.syncPos = base.transform.rotation * -headBodyOffset * scaleFactor;
-			head.MapOther(lerpValueBody);
-			rightHand.MapOther(lerpValueBody);
-			leftHand.MapOther(lerpValueBody);
-			rightIndex.MapOtherFinger((float)(handSync % 10) / 10f, lerpValueFingers);
-			rightMiddle.MapOtherFinger((float)(handSync % 100) / 100f, lerpValueFingers);
-			rightThumb.MapOtherFinger((float)(handSync % 1000) / 1000f, lerpValueFingers);
-			leftIndex.MapOtherFinger((float)(handSync % 10000) / 10000f, lerpValueFingers);
-			leftMiddle.MapOtherFinger((float)(handSync % 100000) / 100000f, lerpValueFingers);
-			leftThumb.MapOtherFinger((float)(handSync % 1000000) / 1000000f, lerpValueFingers);
-			leftHandHoldableStatus = handSync % 10000000 / 1000000;
-			rightHandHoldableStatus = handSync % 100000000 / 10000000;
 		}
-		if (creator != null)
+
+		private void UpdateFunctionScreen()
 		{
-			ScienceExperimentManager instance = ScienceExperimentManager.instance;
-			if (instance != null && instance.GetMaterialIfPlayerInGame(creator.ActorNumber, out var materialIndex))
+			functionSelectText.Text = "ROOM   " + ((currentState == ComputerState.Room) ? "<-" : "") + "\nNAME   " + ((currentState == ComputerState.Name) ? "<-" : "") + "\nCOLOR  " + ((currentState == ComputerState.Color) ? "<-" : "") + "\nTURN   " + ((currentState == ComputerState.Turn) ? "<-" : "") + "\nMIC    " + ((currentState == ComputerState.Mic) ? "<-" : "") + "\nQUEUE  " + ((currentState == ComputerState.Queue) ? "<-" : "") + "\nGROUP  " + ((currentState == ComputerState.Group) ? "<-" : "") + "\nVOICE  " + ((currentState == ComputerState.Voice) ? "<-" : "") + "\nITEMS  " + ((currentState == ComputerState.Visuals) ? "<-" : "") + "\nCREDITS" + ((currentState == ComputerState.Credits) ? "<-" : "") + "\nSUPPORT" + ((currentState == ComputerState.Support) ? "<-" : "");
+		}
+
+		private void OnReturnCurrentVersion(PlayFab.ClientModels.ExecuteCloudScriptResult result)
+		{
+			JsonObject jsonObject = (JsonObject)result.FunctionResult;
+			if (jsonObject != null)
 			{
-				tempMatIndex = materialIndex;
+				if (jsonObject.TryGetValue("SynchTime", out var value))
+				{
+					Debug.Log("message value is: " + (string)value);
+				}
+				if (jsonObject.TryGetValue("Fail", out value) && (bool)value)
+				{
+					GeneralFailureMessage(versionMismatch);
+					return;
+				}
+				if (jsonObject.TryGetValue("ResultCode", out value) && (ulong)value != 0L)
+				{
+					GeneralFailureMessage(versionMismatch);
+					return;
+				}
+				if (jsonObject.TryGetValue("BannedUsers", out value))
+				{
+					usersBanned = int.Parse((string)value);
+				}
+				versionText = "WELCOME TO GORILLA TAG! HEAD OUTSIDE TO AUTOMATICALLY JOIN A PUBLIC GAME, OR USE THE TERMINAL TO JOIN A SPECIFIC ROOM OR ADJUST YOUR SETTINGS.";
+				UpdateScreen();
 			}
 			else
 			{
-				tempMatIndex = ((GorillaGameManager.instance != null) ? GorillaGameManager.instance.MyMatIndex(creator) : 0);
+				GeneralFailureMessage(versionMismatch);
 			}
-			if (setMatIndex != tempMatIndex)
+		}
+
+		private void OnRoomNameChecked(ExecuteFunctionResult result)
+		{
+			if (currentState == ComputerState.Loading)
 			{
-				setMatIndex = tempMatIndex;
-				ChangeMaterialLocal(setMatIndex);
+				PopState();
 			}
-		}
-	}
-
-	public void SetHeadBodyOffset()
-	{
-	}
-
-	public void VRRigResize(float ratioVar)
-	{
-		ratio *= ratioVar;
-	}
-
-	public int ReturnHandPosition()
-	{
-		return 0 + Mathf.FloorToInt(rightIndex.calcT * 9.99f) + Mathf.FloorToInt(rightMiddle.calcT * 9.99f) * 10 + Mathf.FloorToInt(rightThumb.calcT * 9.99f) * 100 + Mathf.FloorToInt(leftIndex.calcT * 9.99f) * 1000 + Mathf.FloorToInt(leftMiddle.calcT * 9.99f) * 10000 + Mathf.FloorToInt(leftThumb.calcT * 9.99f) * 100000 + leftHandHoldableStatus * 1000000 + rightHandHoldableStatus * 10000000;
-	}
-
-	public void OnDestroy()
-	{
-		if ((bool)currentRopeSwingTarget && (bool)currentRopeSwingTarget.gameObject)
-		{
-			UnityEngine.Object.Destroy(currentRopeSwingTarget.gameObject);
-		}
-		if (!isQuitting)
-		{
-			ClearRopeData();
-		}
-	}
-
-	void IGorillaSerializeable.OnSerializeWrite(PhotonStream stream, PhotonMessageInfo info)
-	{
-		stream.SendNext(head.rigTarget.localRotation);
-		stream.SendNext(rightHand.rigTarget.localPosition);
-		stream.SendNext(rightHand.rigTarget.localRotation);
-		stream.SendNext(leftHand.rigTarget.localPosition);
-		stream.SendNext(leftHand.rigTarget.localRotation);
-		stream.SendNext(base.transform.position);
-		stream.SendNext(Mathf.RoundToInt(base.transform.rotation.eulerAngles.y));
-		stream.SendNext(ReturnHandPosition());
-		stream.SendNext(currentState);
-		stream.SendNext(grabbedRopeIndex);
-		if (grabbedRopeIndex > 0)
-		{
-			stream.SendNext(grabbedRopeBoneIndex);
-			stream.SendNext(grabbedRopeIsLeft);
-			stream.SendNext(grabbedRopeOffset);
-		}
-	}
-
-	void IGorillaSerializeable.OnSerializeRead(PhotonStream stream, PhotonMessageInfo info)
-	{
-		head.syncRotation = SanitizeQuaternion((Quaternion)stream.ReceiveNext());
-		rightHand.syncPos = SanitizeVector3((Vector3)stream.ReceiveNext());
-		rightHand.syncRotation = SanitizeQuaternion((Quaternion)stream.ReceiveNext());
-		leftHand.syncPos = SanitizeVector3((Vector3)stream.ReceiveNext());
-		leftHand.syncRotation = SanitizeQuaternion((Quaternion)stream.ReceiveNext());
-		syncPos = SanitizeVector3((Vector3)stream.ReceiveNext());
-		syncRotation.eulerAngles = SanitizeVector3(new Vector3(0f, (int)stream.ReceiveNext(), 0f));
-		handSync = (int)stream.ReceiveNext();
-		currentState = (TransferrableObject.PositionState)stream.ReceiveNext();
-		lastPosition = syncPos;
-		grabbedRopeIndex = (int)stream.ReceiveNext();
-		if (grabbedRopeIndex > 0)
-		{
-			grabbedRopeBoneIndex = (int)stream.ReceiveNext();
-			grabbedRopeIsLeft = (bool)stream.ReceiveNext();
-			grabbedRopeOffset = SanitizeVector3((Vector3)stream.ReceiveNext());
-		}
-		UpdateRopeData();
-		AddVelocityToQueue(syncPos, info);
-	}
-
-	private void UpdateRopeData()
-	{
-		if (previousGrabbedRope == grabbedRopeIndex && previousGrabbedRopeBoneIndex == grabbedRopeBoneIndex && previousGrabbedRopeWasLeft == grabbedRopeIsLeft)
-		{
-			return;
-		}
-		ClearRopeData();
-		if (grabbedRopeIndex > 0)
-		{
-			PhotonView photonView = PhotonView.Find(grabbedRopeIndex);
-			GorillaClimbable component2;
-			if ((bool)photonView && photonView.TryGetComponent<GorillaRopeSwing>(out var component))
-			{
-				if (currentRopeSwingTarget == null || currentRopeSwingTarget.gameObject == null)
-				{
-					currentRopeSwingTarget = new GameObject("RopeSwingTarget").transform;
-				}
-				if (component.AttachRemotePlayer(creator.ActorNumber, grabbedRopeBoneIndex, currentRopeSwingTarget, grabbedRopeOffset))
-				{
-					currentRopeSwing = component;
-				}
-				lastRopeGrabTimer = 0f;
-			}
-			else if ((bool)photonView && photonView.TryGetComponent<GorillaClimbable>(out component2))
-			{
-				currentHoldParent = photonView.transform;
-			}
-		}
-		shouldLerpToRope = true;
-		previousGrabbedRope = grabbedRopeIndex;
-		previousGrabbedRopeBoneIndex = grabbedRopeBoneIndex;
-		previousGrabbedRopeWasLeft = grabbedRopeIsLeft;
-	}
-
-	public static void AttachLocalPlayerToPhotonView(PhotonView view, XRNode xrNode, Vector3 offset, Vector3 velocity)
-	{
-		if (GorillaTagger.hasInstance && (bool)GorillaTagger.Instance.offlineVRRig)
-		{
-			GorillaTagger.Instance.offlineVRRig.grabbedRopeIndex = view.ViewID;
-			GorillaTagger.Instance.offlineVRRig.grabbedRopeIsLeft = xrNode == XRNode.LeftHand;
-			GorillaTagger.Instance.offlineVRRig.grabbedRopeOffset = offset;
-		}
-	}
-
-	public static void DetachLocalPlayerFromPhotonView()
-	{
-		if (GorillaTagger.hasInstance && (bool)GorillaTagger.Instance.offlineVRRig)
-		{
-			GorillaTagger.Instance.offlineVRRig.grabbedRopeIndex = -1;
-		}
-	}
-
-	private void ClearRopeData()
-	{
-		if ((bool)currentRopeSwing)
-		{
-			currentRopeSwing.DetachRemotePlayer(creator.ActorNumber);
-		}
-		if ((bool)currentRopeSwingTarget)
-		{
-			currentRopeSwingTarget.SetParent(null);
-		}
-		currentRopeSwing = null;
-		currentHoldParent = null;
-	}
-
-	public void ChangeMaterial(int materialIndex, PhotonMessageInfo info)
-	{
-		if (info.Sender == PhotonNetwork.MasterClient)
-		{
-			ChangeMaterialLocal(materialIndex);
-		}
-	}
-
-	public void ChangeMaterialLocal(int materialIndex)
-	{
-		setMatIndex = materialIndex;
-		if (setMatIndex > -1 && setMatIndex < materialsToChangeTo.Length)
-		{
-			mainSkin.material = materialsToChangeTo[setMatIndex];
-		}
-		if (lavaParticleSystem != null)
-		{
-			if (!isOfflineVRRig && materialIndex == 2 && lavaParticleSystem.isStopped)
-			{
-				lavaParticleSystem.Play();
-			}
-			else if (!isOfflineVRRig && lavaParticleSystem.isPlaying)
-			{
-				lavaParticleSystem.Stop();
-			}
-		}
-		if (rockParticleSystem != null)
-		{
-			if (!isOfflineVRRig && materialIndex == 1 && rockParticleSystem.isStopped)
-			{
-				rockParticleSystem.Play();
-			}
-			else if (!isOfflineVRRig && rockParticleSystem.isPlaying)
-			{
-				rockParticleSystem.Stop();
-			}
-		}
-		if (iceParticleSystem != null)
-		{
-			if (!isOfflineVRRig && materialIndex == 3 && rockParticleSystem.isStopped)
-			{
-				iceParticleSystem.Play();
-			}
-			else if (!isOfflineVRRig && iceParticleSystem.isPlaying)
-			{
-				iceParticleSystem.Stop();
-			}
-		}
-	}
-
-	[PunRPC]
-	public void InitializeNoobMaterial(float red, float green, float blue, bool leftHanded, PhotonMessageInfo info)
-	{
-		IncrementRPC(info, "InitializeNoobMaterial");
-		if (info.Sender == photonView.Owner && (!initialized || (initialized && GorillaComputer.instance.friendJoinCollider.playerIDsCurrentlyTouching.Contains(info.Sender.UserId))))
-		{
-			initialized = true;
-			red = Mathf.Clamp(red, 0f, 1f);
-			green = Mathf.Clamp(green, 0f, 1f);
-			blue = Mathf.Clamp(blue, 0f, 1f);
-			InitializeNoobMaterialLocal(red, green, blue, leftHanded);
-		}
-		else
-		{
-			GorillaNot.instance.SendReport("inappropriate tag data being sent init noob", info.Sender.UserId, info.Sender.NickName);
-		}
-		playerLeftHanded = leftHanded;
-	}
-
-	public void InitializeNoobMaterialLocal(float red, float green, float blue, bool leftHanded)
-	{
-		Color color = new Color(red, green, blue);
-		EnsureInstantiatedMaterial();
-		materialsToChangeTo[0].color = color;
-		if (photonView != null)
-		{
-			playerText.text = NormalizeName(doIt: true, photonView.Owner.NickName);
-		}
-		else if (showName)
-		{
-			playerText.text = PlayerPrefs.GetString("playerName");
-		}
-		SetColor(color);
-	}
-
-	public string NormalizeName(bool doIt, string text)
-	{
-		if (doIt)
-		{
-			if (GorillaComputer.instance.CheckAutoBanListForName(text))
-			{
-				text = new string(Array.FindAll(text.ToCharArray(), (char c) => char.IsLetterOrDigit(c)));
-				if (text.Length > 12)
-				{
-					text = text.Substring(0, 11);
-				}
-				text = text.ToUpper();
-			}
-			else
-			{
-				text = "BADGORILLA";
-			}
-		}
-		return text;
-	}
-
-	public void SetJumpLimitLocal(float maxJumpSpeed)
-	{
-		GorillaLocomotion.Player.Instance.maxJumpSpeed = maxJumpSpeed;
-	}
-
-	public void SetJumpMultiplierLocal(float jumpMultiplier)
-	{
-		GorillaLocomotion.Player.Instance.jumpMultiplier = jumpMultiplier;
-	}
-
-	[PunRPC]
-	public void RequestMaterialColor(Photon.Realtime.Player askingPlayer, bool noneBool, PhotonMessageInfo info)
-	{
-		IncrementRPC(info, "RequestMaterialColor");
-		if (photonView.IsMine)
-		{
-			photonView.RPC("InitializeNoobMaterial", info.Sender, materialsToChangeTo[0].color.r, materialsToChangeTo[0].color.g, materialsToChangeTo[0].color.b, GorillaComputer.instance.leftHanded);
-		}
-	}
-
-	[PunRPC]
-	public void RequestCosmetics(PhotonMessageInfo info)
-	{
-		IncrementRPC(info, "RequestCosmetics");
-		if (photonView.IsMine && CosmeticsController.instance != null)
-		{
-			string[] array = CosmeticsController.instance.currentWornSet.ToDisplayNameArray();
-			string[] array2 = CosmeticsController.instance.tryOnSet.ToDisplayNameArray();
-			photonView.RPC("UpdateCosmeticsWithTryon", info.Sender, array, array2);
-		}
-	}
-
-	public void PlayTagSoundLocal(int soundIndex, float soundVolume)
-	{
-		if (soundIndex >= 0 && soundIndex < clipToPlay.Length)
-		{
-			tagSound.volume = Mathf.Max(0.25f, soundVolume);
-			tagSound.PlayOneShot(clipToPlay[soundIndex]);
-		}
-	}
-
-	public void Bonk(int soundIndex, float bonkPercent, PhotonMessageInfo info)
-	{
-		if (info.Sender == photonView.Owner)
-		{
-			if (bonkTime + bonkCooldown < Time.time)
-			{
-				bonkTime = Time.time;
-				tagSound.volume = bonkPercent * 0.25f;
-				tagSound.PlayOneShot(clipToPlay[soundIndex]);
-				if (photonView.IsMine)
-				{
-					GorillaTagger.Instance.StartVibration(forLeftController: true, GorillaTagger.Instance.taggedHapticStrength, GorillaTagger.Instance.taggedHapticDuration);
-					GorillaTagger.Instance.StartVibration(forLeftController: false, GorillaTagger.Instance.taggedHapticStrength, GorillaTagger.Instance.taggedHapticDuration);
-				}
-			}
-		}
-		else
-		{
-			GorillaNot.instance.SendReport("inappropriate tag data being sent bonk", info.Sender.UserId, info.Sender.NickName);
-		}
-	}
-
-	[PunRPC]
-	public void PlayDrum(int drumIndex, float drumVolume, PhotonMessageInfo info)
-	{
-		IncrementRPC(info, "PlayDrum");
-		senderRig = GorillaGameManager.StaticFindRigForPlayer(info.Sender);
-		if (senderRig == null || senderRig.muted)
-		{
-			return;
-		}
-		if (drumIndex < 0 || drumIndex >= musicDrums.Length || (senderRig.transform.position - base.transform.position).sqrMagnitude > 9f)
-		{
-			GorillaNot.instance.SendReport("inappropriate tag data being sent drum", info.Sender.UserId, info.Sender.NickName);
-			return;
-		}
-		AudioSource audioSource = (photonView.IsMine ? GorillaTagger.Instance.offlineVRRig.musicDrums[drumIndex] : musicDrums[drumIndex]);
-		if (audioSource.gameObject.activeSelf)
-		{
-			float instrumentVolume = GorillaComputer.instance.instrumentVolume;
-			audioSource.time = 0f;
-			audioSource.volume = Mathf.Max(Mathf.Min(instrumentVolume, drumVolume * instrumentVolume), 0f);
-			audioSource.Play();
-		}
-	}
-
-	[PunRPC]
-	public void PlaySelfOnlyInstrument(int selfOnlyIndex, int noteIndex, float instrumentVol, PhotonMessageInfo info)
-	{
-		IncrementRPC(info, "PlaySelfOnlyInstrument");
-		if (info.Sender != photonView.Owner || muted)
-		{
-			return;
-		}
-		if (selfOnlyIndex >= 0 && selfOnlyIndex < instrumentSelfOnly.Length && info.Sender == photonView.Owner)
-		{
-			if (instrumentSelfOnly[selfOnlyIndex].gameObject.activeSelf)
-			{
-				instrumentSelfOnly[selfOnlyIndex].PlayNote(noteIndex, Mathf.Max(Mathf.Min(GorillaComputer.instance.instrumentVolume, instrumentVol * GorillaComputer.instance.instrumentVolume), 0f) / 2f);
-			}
-		}
-		else
-		{
-			GorillaNot.instance.SendReport("inappropriate tag data being sent self only instrument", info.Sender.UserId, info.Sender.NickName);
-		}
-	}
-
-	public void PlayHandTapLocal(int soundIndex, bool isLeftHand, float tapVolume)
-	{
-		if (soundIndex > -1 && soundIndex < GorillaLocomotion.Player.Instance.materialData.Count)
-		{
-			if (isLeftHand)
-			{
-				leftHandPlayer.volume = tapVolume;
-				leftHandPlayer.clip = (GorillaLocomotion.Player.Instance.materialData[soundIndex].overrideAudio ? GorillaLocomotion.Player.Instance.materialData[soundIndex].audio : GorillaLocomotion.Player.Instance.materialData[0].audio);
-				leftHandPlayer.PlayOneShot(leftHandPlayer.clip);
-			}
-			else
-			{
-				rightHandPlayer.volume = tapVolume;
-				rightHandPlayer.clip = (GorillaLocomotion.Player.Instance.materialData[soundIndex].overrideAudio ? GorillaLocomotion.Player.Instance.materialData[soundIndex].audio : GorillaLocomotion.Player.Instance.materialData[0].audio);
-				rightHandPlayer.PlayOneShot(rightHandPlayer.clip);
-			}
-		}
-	}
-
-	[PunRPC]
-	public void PlaySplashEffect(Vector3 splashPosition, Quaternion splashRotation, float splashScale, float boundingRadius, bool bigSplash, bool enteringWater, PhotonMessageInfo info)
-	{
-		IncrementRPC(info, "PlaySplashEffect");
-		if (info.Sender == photonView.Owner && splashPosition.IsValid() && splashRotation.IsValid() && float.IsFinite(splashScale) && float.IsFinite(boundingRadius))
-		{
-			if (!((base.transform.position - splashPosition).sqrMagnitude < 9f))
+			if (!((JsonObject)result.FunctionResult).TryGetValue("result", out var value))
 			{
 				return;
 			}
-			float time = Time.time;
-			int num = -1;
-			float num2 = time + 10f;
-			for (int i = 0; i < splashEffectTimes.Length; i++)
+			switch ((NameCheckResult)int.Parse(value.ToString()))
 			{
-				if (splashEffectTimes[i] < num2)
+			case NameCheckResult.Success:
+				PhotonNetworkController.Instance.AttemptToJoinSpecificRoom(roomToJoin);
+				break;
+			case NameCheckResult.Warning:
+				roomToJoin = "";
+				SwitchToWarningState();
+				break;
+			case NameCheckResult.Ban:
+			{
+				roomToJoin = "";
+				Application.Quit();
+				PhotonNetwork.Disconnect();
+				UnityEngine.Object.DestroyImmediate(PhotonNetworkController.Instance);
+				UnityEngine.Object.DestroyImmediate(Player.Instance);
+				GameObject[] array = UnityEngine.Object.FindObjectsOfType<GameObject>();
+				for (int i = 0; i < array.Length; i++)
 				{
-					num2 = splashEffectTimes[i];
-					num = i;
+					UnityEngine.Object.Destroy(array[i]);
 				}
+				break;
 			}
-			if (time - 0.5f > num2)
-			{
-				splashEffectTimes[num] = time;
-				boundingRadius = Mathf.Clamp(boundingRadius, 0.0001f, 0.5f);
-				ObjectPools.instance.Instantiate(GorillaLocomotion.Player.Instance.waterParams.rippleEffect, splashPosition, splashRotation, GorillaLocomotion.Player.Instance.waterParams.rippleEffectScale * boundingRadius * 2f);
-				splashScale = Mathf.Clamp(splashScale, 1E-05f, 1f);
-				ObjectPools.instance.Instantiate(GorillaLocomotion.Player.Instance.waterParams.splashEffect, splashPosition, splashRotation, splashScale).GetComponent<WaterSplashEffect>().PlayEffect(bigSplash, enteringWater, splashScale);
 			}
 		}
-		else
-		{
-			GorillaNot.instance.SendReport("inappropriate tag data being sent splash effect", info.Sender.UserId, info.Sender.NickName);
-		}
-	}
 
-	public void PlayGeodeEffect(Vector3 hitPosition)
-	{
-		if ((base.transform.position - hitPosition).sqrMagnitude < 9f && (bool)geodeCrackingSound)
+		private void OnPlayerNameChecked(ExecuteFunctionResult result)
 		{
-			geodeCrackingSound.Play();
-		}
-	}
-
-	public void PlayClimbSound(AudioClip clip, bool isLeftHand)
-	{
-		if (isLeftHand)
-		{
-			leftHandPlayer.volume = 0.1f;
-			leftHandPlayer.clip = clip;
-			leftHandPlayer.PlayOneShot(leftHandPlayer.clip);
-		}
-		else
-		{
-			rightHandPlayer.volume = 0.1f;
-			rightHandPlayer.clip = clip;
-			rightHandPlayer.PlayOneShot(rightHandPlayer.clip);
-		}
-	}
-
-	[PunRPC]
-	public void UpdateCosmetics(string[] currentItems, PhotonMessageInfo info)
-	{
-		IncrementRPC(info, "UpdateCosmetics");
-		if (info.Sender == photonView.Owner)
-		{
-			CosmeticsController.CosmeticSet newSet = new CosmeticsController.CosmeticSet(currentItems, CosmeticsController.instance);
-			LocalUpdateCosmetics(newSet);
-		}
-		else
-		{
-			GorillaNot.instance.SendReport("inappropriate tag data being sent update cosmetics", info.Sender.UserId, info.Sender.NickName);
-		}
-	}
-
-	[PunRPC]
-	public void UpdateCosmeticsWithTryon(string[] currentItems, string[] tryOnItems, PhotonMessageInfo info)
-	{
-		IncrementRPC(info, "UpdateCosmeticsWithTryon");
-		if (info.Sender == photonView.Owner)
-		{
-			CosmeticsController.CosmeticSet newSet = new CosmeticsController.CosmeticSet(currentItems, CosmeticsController.instance);
-			CosmeticsController.CosmeticSet newTryOnSet = new CosmeticsController.CosmeticSet(tryOnItems, CosmeticsController.instance);
-			LocalUpdateCosmeticsWithTryon(newSet, newTryOnSet);
-		}
-		else
-		{
-			GorillaNot.instance.SendReport("inappropriate tag data being sent update cosmetics with tryon", info.Sender.UserId, info.Sender.NickName);
-		}
-	}
-
-	public void LocalUpdateCosmetics(CosmeticsController.CosmeticSet newSet)
-	{
-		cosmeticSet = newSet;
-		if (initializedCosmetics)
-		{
-			SetCosmeticsActive();
-		}
-	}
-
-	public void LocalUpdateCosmeticsWithTryon(CosmeticsController.CosmeticSet newSet, CosmeticsController.CosmeticSet newTryOnSet)
-	{
-		cosmeticSet = newSet;
-		tryOnSet = newTryOnSet;
-		if (initializedCosmetics)
-		{
-			SetCosmeticsActive();
-		}
-	}
-
-	private void CheckForEarlyAccess()
-	{
-		if (concatStringOfCosmeticsAllowed.Contains("Early Access Supporter Pack"))
-		{
-			concatStringOfCosmeticsAllowed += "LBAAE.LFAAM.LFAAN.LHAAA.LHAAK.LHAAL.LHAAM.LHAAN.LHAAO.LHAAP.LHABA.LHABB.";
-		}
-		initializedCosmetics = true;
-	}
-
-	public void SetCosmeticsActive()
-	{
-		if (!(CosmeticsController.instance == null))
-		{
-			prevSet.CopyItems(mergedSet);
-			mergedSet.MergeSets(inTryOnRoom ? tryOnSet : null, cosmeticSet);
-			BodyDockPositions component = GetComponent<BodyDockPositions>();
-			mergedSet.ActivateCosmetics(prevSet, this, component, CosmeticsController.instance.nullItem, cosmeticsObjectRegistry);
-		}
-	}
-
-	public void GetUserCosmeticsAllowed()
-	{
-		if (CosmeticsController.instance != null)
-		{
-			PlayFabClientAPI.GetUserInventory(new GetUserInventoryRequest(), delegate(GetUserInventoryResult result)
+			if (currentState == ComputerState.Loading)
 			{
-				foreach (ItemInstance item in result.Inventory)
+				PopState();
+			}
+			if (((JsonObject)result.FunctionResult).TryGetValue("result", out var value))
+			{
+				switch ((NameCheckResult)int.Parse(value.ToString()))
 				{
-					if (item.CatalogVersion == CosmeticsController.instance.catalog)
+				case NameCheckResult.Success:
+					PhotonNetwork.LocalPlayer.NickName = currentName;
+					break;
+				case NameCheckResult.Warning:
+					PhotonNetwork.LocalPlayer.NickName = "gorilla";
+					currentName = "gorilla";
+					SwitchToWarningState();
+					break;
+				case NameCheckResult.Ban:
+				{
+					PhotonNetwork.LocalPlayer.NickName = "gorilla";
+					currentName = "gorilla";
+					Application.Quit();
+					PhotonNetwork.Disconnect();
+					UnityEngine.Object.DestroyImmediate(PhotonNetworkController.Instance);
+					UnityEngine.Object.DestroyImmediate(Player.Instance);
+					GameObject[] array = UnityEngine.Object.FindObjectsOfType<GameObject>();
+					for (int i = 0; i < array.Length; i++)
 					{
-						concatStringOfCosmeticsAllowed += item.ItemId;
+						UnityEngine.Object.Destroy(array[i]);
 					}
+					break;
 				}
-				Debug.Log("successful result. allowed cosmetics are: " + concatStringOfCosmeticsAllowed);
-				CheckForEarlyAccess();
-				SetCosmeticsActive();
-			}, delegate(PlayFabError error)
+				}
+			}
+			offlineVRRigNametagText.text = currentName;
+			savedName = currentName;
+			PlayerPrefs.SetString("playerName", currentName);
+			PlayerPrefs.Save();
+			if (PhotonNetwork.InRoom)
 			{
-				Debug.Log("Got error retrieving user data:");
-				Debug.Log(error.GenerateErrorReport());
-				initializedCosmetics = true;
-				SetCosmeticsActive();
-			});
+				GorillaTagger.Instance.myVRRig.RPC("InitializeNoobMaterial", RpcTarget.All, redValue, greenValue, blueValue, leftHanded);
+			}
 		}
-		concatStringOfCosmeticsAllowed += "Slingshot";
-	}
 
-	private void Quitting()
-	{
-		isQuitting = true;
-	}
-
-	public void GenerateFingerAngleLookupTables()
-	{
-		GenerateTableIndex(ref leftIndex);
-		GenerateTableIndex(ref rightIndex);
-		GenerateTableMiddle(ref leftMiddle);
-		GenerateTableMiddle(ref rightMiddle);
-		GenerateTableThumb(ref leftThumb);
-		GenerateTableThumb(ref rightThumb);
-	}
-
-	private void GenerateTableThumb(ref VRMapThumb thumb)
-	{
-		thumb.angle1Table = new Quaternion[11];
-		thumb.angle2Table = new Quaternion[11];
-		for (int i = 0; i < thumb.angle1Table.Length; i++)
+		private void OnErrorNameCheck(PlayFabError error)
 		{
-			Debug.Log((float)i / 10f);
-			thumb.angle1Table[i] = Quaternion.Lerp(Quaternion.Euler(thumb.startingAngle1), Quaternion.Euler(thumb.closedAngle1), (float)i / 10f);
-			thumb.angle2Table[i] = Quaternion.Lerp(Quaternion.Euler(thumb.startingAngle2), Quaternion.Euler(thumb.closedAngle2), (float)i / 10f);
-		}
-	}
-
-	private void GenerateTableIndex(ref VRMapIndex index)
-	{
-		index.angle1Table = new Quaternion[11];
-		index.angle2Table = new Quaternion[11];
-		index.angle3Table = new Quaternion[11];
-		for (int i = 0; i < index.angle1Table.Length; i++)
-		{
-			index.angle1Table[i] = Quaternion.Lerp(Quaternion.Euler(index.startingAngle1), Quaternion.Euler(index.closedAngle1), (float)i / 10f);
-			index.angle2Table[i] = Quaternion.Lerp(Quaternion.Euler(index.startingAngle2), Quaternion.Euler(index.closedAngle2), (float)i / 10f);
-			index.angle3Table[i] = Quaternion.Lerp(Quaternion.Euler(index.startingAngle3), Quaternion.Euler(index.closedAngle3), (float)i / 10f);
-		}
-	}
-
-	private void GenerateTableMiddle(ref VRMapMiddle middle)
-	{
-		middle.angle1Table = new Quaternion[11];
-		middle.angle2Table = new Quaternion[11];
-		middle.angle3Table = new Quaternion[11];
-		for (int i = 0; i < middle.angle1Table.Length; i++)
-		{
-			middle.angle1Table[i] = Quaternion.Lerp(Quaternion.Euler(middle.startingAngle1), Quaternion.Euler(middle.closedAngle1), (float)i / 10f);
-			middle.angle2Table[i] = Quaternion.Lerp(Quaternion.Euler(middle.startingAngle2), Quaternion.Euler(middle.closedAngle2), (float)i / 10f);
-			middle.angle3Table[i] = Quaternion.Lerp(Quaternion.Euler(middle.startingAngle3), Quaternion.Euler(middle.closedAngle3), (float)i / 10f);
-		}
-	}
-
-	private Quaternion SanitizeQuaternion(Quaternion quat)
-	{
-		if (float.IsNaN(quat.w) || float.IsNaN(quat.x) || float.IsNaN(quat.y) || float.IsNaN(quat.z) || float.IsInfinity(quat.w) || float.IsInfinity(quat.x) || float.IsInfinity(quat.y) || float.IsInfinity(quat.z))
-		{
-			return Quaternion.identity;
-		}
-		return quat;
-	}
-
-	private Vector3 SanitizeVector3(Vector3 vec)
-	{
-		if (float.IsNaN(vec.x) || float.IsNaN(vec.y) || float.IsNaN(vec.z) || float.IsInfinity(vec.x) || float.IsInfinity(vec.y) || float.IsInfinity(vec.z))
-		{
-			return Vector3.zero;
-		}
-		return Vector3.ClampMagnitude(vec, 1000f);
-	}
-
-	private void IncrementRPC(PhotonMessageInfo info, string sourceCall)
-	{
-		if (GorillaGameManager.instance != null)
-		{
-			GorillaNot.IncrementRPCCall(info, sourceCall);
-		}
-	}
-
-	private void AddVelocityToQueue(Vector3 position, PhotonMessageInfo info)
-	{
-		Vector3 velocity;
-		if (velocityHistoryList.Count == 0)
-		{
-			velocity = Vector3.zero;
-			lastPosition = position;
-		}
-		else
-		{
-			velocity = (position - lastPosition) / (float)(info.SentServerTime - velocityHistoryList[0].time);
-		}
-		velocityHistoryList.Insert(0, new VelocityTime(velocity, info.SentServerTime));
-		if (velocityHistoryList.Count > velocityHistoryMaxLength)
-		{
-			velocityHistoryList.RemoveRange(velocityHistoryMaxLength, velocityHistoryList.Count - velocityHistoryMaxLength);
-		}
-	}
-
-	private Vector3 ReturnVelocityAtTime(double timeToReturn)
-	{
-		if (velocityHistoryList.Count <= 1)
-		{
-			return Vector3.zero;
-		}
-		int num = 0;
-		int num2 = velocityHistoryList.Count - 1;
-		int num3 = 0;
-		if (num2 == num)
-		{
-			return velocityHistoryList[num].vel;
-		}
-		while (num2 - num > 1 && num3 < 1000)
-		{
-			num3++;
-			int num4 = (num2 - num) / 2;
-			if (velocityHistoryList[num4].time > timeToReturn)
+			if (currentState == ComputerState.Loading)
 			{
-				num2 = num4;
+				PopState();
+			}
+			OnErrorShared(error);
+		}
+
+		private void CheckAutoBanList(string nameToCheck, bool forRoom)
+		{
+			if (forRoom)
+			{
+				PlayFabCloudScriptAPI.ExecuteFunction(new ExecuteFunctionRequest
+				{
+					Entity = new PlayFab.CloudScriptModels.EntityKey
+					{
+						Id = PlayFabSettings.staticPlayer.EntityId,
+						Type = PlayFabSettings.staticPlayer.EntityType
+					},
+					FunctionName = "CheckForBadName",
+					FunctionParameter = new Dictionary<string, string>
+					{
+						{ "name", nameToCheck },
+						{
+							"forRoom",
+							forRoom.ToString()
+						}
+					},
+					GeneratePlayStreamEvent = false
+				}, OnRoomNameChecked, OnErrorNameCheck);
 			}
 			else
 			{
-				num = num4;
+				PlayFabCloudScriptAPI.ExecuteFunction(new ExecuteFunctionRequest
+				{
+					Entity = new PlayFab.CloudScriptModels.EntityKey
+					{
+						Id = PlayFabSettings.staticPlayer.EntityId,
+						Type = PlayFabSettings.staticPlayer.EntityType
+					},
+					FunctionName = "CheckForBadName",
+					FunctionParameter = new Dictionary<string, string>
+					{
+						{ "name", nameToCheck },
+						{
+							"forRoom",
+							forRoom.ToString()
+						}
+					},
+					GeneratePlayStreamEvent = false
+				}, OnPlayerNameChecked, OnErrorNameCheck);
 			}
+			SwitchToLoadingState();
 		}
-		float num5 = (float)(velocityHistoryList[num].time - timeToReturn);
-		double num6 = velocityHistoryList[num].time - velocityHistoryList[num2].time;
-		if (num6 == 0.0)
-		{
-			num6 = 0.001;
-		}
-		num5 /= (float)num6;
-		num5 = Mathf.Clamp(num5, 0f, 1f);
-		return Vector3.Lerp(velocityHistoryList[num].vel, velocityHistoryList[num2].vel, num5);
-	}
 
-	public bool CheckDistance(Vector3 position, float max)
-	{
-		max = max * max * scaleFactor;
-		return Vector3.SqrMagnitude(syncPos - position) < max;
-	}
-
-	public void SetColor(Color color)
-	{
-		onColorInitialized?.Invoke(color);
-		onColorInitialized = delegate
+		public bool CheckAutoBanListForName(string nameToCheck)
 		{
-		};
-		colorInitialized = true;
-		playerColor = color;
-	}
-
-	public void OnColorInitialized(Action<Color> action)
-	{
-		if (colorInitialized)
-		{
-			action(playerColor);
-		}
-		else
-		{
-			onColorInitialized = (Action<Color>)Delegate.Combine(onColorInitialized, action);
-		}
-	}
-
-	private void OnEnable()
-	{
-		if (currentRopeSwingTarget != null)
-		{
-			currentRopeSwingTarget.SetParent(null);
-		}
-		if (!isOfflineVRRig)
-		{
-			PlayerCosmeticsSystem.RegisterCosmeticCallback(creator.ActorNumber, this);
-		}
-	}
-
-	void IPreDisable.PreDisable()
-	{
-		ClearRopeData();
-		if ((bool)currentRopeSwingTarget)
-		{
-			currentRopeSwingTarget.SetParent(base.transform);
-		}
-		EnableHuntWatch(on: false);
-		EnableBattleCosmetics(on: false);
-		concatStringOfCosmeticsAllowed = "";
-		rawCosmeticString = "";
-		if (cosmeticSet != null)
-		{
-			mergedSet.DeactivateAllCosmetcs(myBodyDockPositions, CosmeticsController.instance.nullItem, cosmeticsObjectRegistry);
-			mergedSet.ClearSet(CosmeticsController.instance.nullItem);
-			prevSet.ClearSet(CosmeticsController.instance.nullItem);
-			tryOnSet.ClearSet(CosmeticsController.instance.nullItem);
-			cosmeticSet.ClearSet(CosmeticsController.instance.nullItem);
-		}
-		if (!isOfflineVRRig)
-		{
-			PlayerCosmeticsSystem.RemoveCosmeticCallback(creator.ActorNumber);
-			pendingCosmeticUpdate = true;
-		}
-	}
-
-	private void OnDisable()
-	{
-		initialized = false;
-		muted = false;
-		photonView = null;
-		voiceAudio = null;
-		tempRig = null;
-		timeSpawned = 0f;
-		initializedCosmetics = false;
-		velocityHistoryList.Clear();
-		tempMatIndex = 0;
-		setMatIndex = 0;
-		ChangeMaterialLocal(setMatIndex);
-		currentCosmeticTries = 0;
-		creator = null;
-		try
-		{
-			CallLimitType<CallLimiter>[] callSettings = fxSettings.callSettings;
-			for (int i = 0; i < callSettings.Length; i++)
+			nameToCheck = nameToCheck.ToLower();
+			nameToCheck = new string(Array.FindAll(nameToCheck.ToCharArray(), (char c) => char.IsLetterOrDigit(c)));
+			string[] array = anywhereTwoWeek;
+			foreach (string value in array)
 			{
-				callSettings[i].CallLimitSettings.Reset();
+				if (nameToCheck.IndexOf(value) >= 0)
+				{
+					return false;
+				}
 			}
-		}
-		catch
-		{
-			Debug.LogError("fxtype missing in fxSettings, please fix or remove this");
-		}
-	}
-
-	public void NetInitialize()
-	{
-		timeSpawned = Time.time;
-		if (PhotonNetwork.InRoom)
-		{
-			GorillaGameManager instance = GorillaGameManager.instance;
-			object value;
-			if (instance != null)
+			array = anywhereOneWeek;
+			foreach (string value2 in array)
 			{
-				if (instance is GorillaHuntManager || instance.GameModeName() == "HUNT")
+				if (nameToCheck.IndexOf(value2) >= 0 && !nameToCheck.Contains("fagol"))
 				{
-					EnableHuntWatch(on: true);
-				}
-				else if (instance is GorillaBattleManager || instance.GameModeName() == "BATTLE")
-				{
-					EnableBattleCosmetics(on: true);
+					return false;
 				}
 			}
-			else if (PhotonNetwork.CurrentRoom.CustomProperties.TryGetValue("gameMode", out value))
+			array = exactOneWeek;
+			for (int i = 0; i < array.Length; i++)
 			{
-				string text = value.ToString();
-				if (text.Contains("HUNT"))
+				if (array[i] == nameToCheck)
 				{
-					EnableHuntWatch(on: true);
+					return false;
 				}
-				else if (text.Contains("BATTLE"))
+			}
+			return true;
+		}
+
+		public void UpdateFailureText(string failMessage)
+		{
+			GorillaLevelScreen[] array = levelScreens;
+			for (int i = 0; i < array.Length; i++)
+			{
+				array[i].UpdateText(failMessage, setToGoodMaterial: false);
+			}
+			offlineScoreboard.EnableFailedState(failMessage);
+			screenText.EnableFailedState(failMessage);
+			functionSelectText.EnableFailedState(failMessage);
+			wallScreenText.EnableFailedState(failMessage);
+			tutorialWallScreenText.EnableFailedState(failMessage);
+		}
+
+		private void RestoreFromFailureState()
+		{
+			GorillaLevelScreen[] array = levelScreens;
+			foreach (GorillaLevelScreen obj in array)
+			{
+				obj.UpdateText(obj.startingText, setToGoodMaterial: true);
+			}
+			offlineScoreboard.DisableFailedState();
+			screenText.DisableFailedState();
+			functionSelectText.DisableFailedState();
+			wallScreenText.DisableFailedState();
+			tutorialWallScreenText.DisableFailedState();
+		}
+
+		public void GeneralFailureMessage(string failMessage)
+		{
+			isConnectedToMaster = false;
+			PhotonNetworkController.Instance.WrongVersion();
+			UpdateFailureText(failMessage);
+			UpdateScreen();
+		}
+
+		private static void OnErrorShared(PlayFabError error)
+		{
+			if (error.Error == PlayFabErrorCode.NotAuthenticated)
+			{
+				PlayFabAuthenticator.instance.AuthenticateWithPlayFab();
+			}
+			else if (error.Error == PlayFabErrorCode.AccountBanned)
+			{
+				Application.Quit();
+				PhotonNetwork.Disconnect();
+				UnityEngine.Object.DestroyImmediate(PhotonNetworkController.Instance);
+				UnityEngine.Object.DestroyImmediate(Player.Instance);
+				GameObject[] array = UnityEngine.Object.FindObjectsOfType<GameObject>();
+				for (int i = 0; i < array.Length; i++)
 				{
-					EnableBattleCosmetics(on: true);
+					UnityEngine.Object.Destroy(array[i]);
+				}
+			}
+			if (error.ErrorMessage == "The account making this request is currently banned")
+			{
+				using (Dictionary<string, List<string>>.Enumerator enumerator = error.ErrorDetails.GetEnumerator())
+				{
+					if (enumerator.MoveNext())
+					{
+						KeyValuePair<string, List<string>> current = enumerator.Current;
+						if (current.Value[0] != "Indefinite")
+						{
+							instance.GeneralFailureMessage("YOUR ACCOUNT " + PlayFabAuthenticator.instance._playFabPlayerIdCache + " HAS BEEN BANNED. YOU WILL NOT BE ABLE TO PLAY UNTIL THE BAN EXPIRES.\nREASON: " + current.Key + "\nHOURS LEFT: " + (int)((DateTime.Parse(current.Value[0]) - DateTime.UtcNow).TotalHours + 1.0));
+						}
+						else
+						{
+							instance.GeneralFailureMessage("YOUR ACCOUNT " + PlayFabAuthenticator.instance._playFabPlayerIdCache + " HAS BEEN BANNED INDEFINITELY.\nREASON: " + current.Key);
+						}
+					}
+					return;
+				}
+			}
+			if (!(error.ErrorMessage == "The IP making this request is currently banned"))
+			{
+				return;
+			}
+			using Dictionary<string, List<string>>.Enumerator enumerator = error.ErrorDetails.GetEnumerator();
+			if (enumerator.MoveNext())
+			{
+				KeyValuePair<string, List<string>> current2 = enumerator.Current;
+				if (current2.Value[0] != "Indefinite")
+				{
+					instance.GeneralFailureMessage("THIS IP HAS BEEN BANNED. YOU WILL NOT BE ABLE TO PLAY UNTIL THE BAN EXPIRES.\nREASON: " + current2.Key + "\nHOURS LEFT: " + (int)((DateTime.Parse(current2.Value[0]) - DateTime.UtcNow).TotalHours + 1.0));
+				}
+				else
+				{
+					instance.GeneralFailureMessage("THIS IP HAS BEEN BANNED INDEFINITELY.\nREASON: " + current2.Key);
 				}
 			}
 		}
-		if (photonView != null)
+
+		private void GetCurrentTime()
 		{
-			base.transform.position = photonView.gameObject.transform.position;
-			base.transform.rotation = photonView.gameObject.transform.rotation;
+			tryGetTimeAgain = true;
+			PlayFabClientAPI.GetTime(new GetTimeRequest(), OnGetTimeSuccess, OnGetTimeFailure);
 		}
-		try
+
+		private void OnGetTimeSuccess(GetTimeResult result)
 		{
-			newPlayerJoined?.Invoke();
+			startupMillis = (long)(TimeSpan.FromTicks(result.Time.Ticks).TotalMilliseconds - (double)(Time.realtimeSinceStartup * 1000f));
+			startupTime = result.Time - TimeSpan.FromSeconds(Time.realtimeSinceStartup);
+			OnServerTimeUpdated?.Invoke();
 		}
-		catch (Exception message)
+
+		private void OnGetTimeFailure(PlayFabError error)
 		{
-			Debug.LogError(message);
+			startupMillis = (long)(TimeSpan.FromTicks(DateTime.UtcNow.Ticks).TotalMilliseconds - (double)(Time.realtimeSinceStartup * 1000f));
+			startupTime = DateTime.UtcNow - TimeSpan.FromSeconds(Time.realtimeSinceStartup);
+			OnServerTimeUpdated?.Invoke();
+			if (error.Error == PlayFabErrorCode.NotAuthenticated)
+			{
+				PlayFabAuthenticator.instance.AuthenticateWithPlayFab();
+			}
+			else if (error.Error == PlayFabErrorCode.AccountBanned)
+			{
+				Application.Quit();
+				PhotonNetwork.Disconnect();
+				UnityEngine.Object.DestroyImmediate(PhotonNetworkController.Instance);
+				UnityEngine.Object.DestroyImmediate(Player.Instance);
+				GameObject[] array = UnityEngine.Object.FindObjectsOfType<GameObject>();
+				for (int i = 0; i < array.Length; i++)
+				{
+					UnityEngine.Object.Destroy(array[i]);
+				}
+			}
 		}
-	}
 
-	public void EnableHuntWatch(bool on)
-	{
-		huntComputer.SetActive(on);
-	}
-
-	public void EnableBattleCosmetics(bool on)
-	{
-		battleBalloons.gameObject.SetActive(on);
-	}
-
-	bool IUserCosmeticsCallback.OnGetUserCosmetics(string cosmetics)
-	{
-		if (cosmetics == rawCosmeticString && currentCosmeticTries < cosmeticRetries)
+		public void OnModeSelectButtonPress(string gameMode, bool leftHand)
 		{
-			currentCosmeticTries++;
-			return false;
+			currentGameMode = gameMode;
+			PlayerPrefs.SetString("currentGameMode", gameMode);
+			if (leftHand != leftHanded)
+			{
+				PlayerPrefs.SetInt("leftHanded", leftHand ? 1 : 0);
+				leftHanded = leftHand;
+			}
+			PlayerPrefs.Save();
+			ModeSelectButton[] array = modeSelectButtons;
+			foreach (ModeSelectButton modeSelectButton in array)
+			{
+				modeSelectButton.buttonRenderer.material = ((currentGameMode == modeSelectButton.gameMode) ? modeSelectButton.pressedMaterial : modeSelectButton.unpressedMaterial);
+			}
 		}
-		rawCosmeticString = cosmetics ?? "";
-		concatStringOfCosmeticsAllowed = rawCosmeticString;
-		initializedCosmetics = true;
-		currentCosmeticTries = 0;
-		CheckForEarlyAccess();
-		SetCosmeticsActive();
-		myBodyDockPositions.RefreshTransferrableItems();
-		photonView?.RPC("RequestCosmetics", photonView.Owner);
-		return true;
-	}
 
-	public void GuidedRefInitialize()
-	{
-		GuidedRefRelayHub.RegisterTargetWithParentRelays(this, guidedRefTargetInfo.hubIds, this);
-	}
+		public void OnGroupJoinButtonPress(int mapJoinIndex, GorillaFriendCollider chosenFriendJoinCollider)
+		{
+			if (mapJoinIndex >= allowedMapsToJoin.Length)
+			{
+				roomNotAllowed = true;
+				SwitchToRoomState();
+			}
+			else
+			{
+				if (!PhotonNetwork.InRoom || PhotonNetwork.CurrentRoom.IsVisible)
+				{
+					return;
+				}
+				PhotonNetworkController.Instance.friendIDList = new List<string>(chosenFriendJoinCollider.playerIDsCurrentlyTouching);
+				foreach (string friendID in PhotonNetworkController.Instance.friendIDList)
+				{
+					_ = friendID;
+				}
+				PhotonNetworkController.Instance.shuffler = UnityEngine.Random.Range(0, 99999999).ToString().PadLeft(8, '0');
+				PhotonNetworkController.Instance.keyStr = UnityEngine.Random.Range(0, 99999999).ToString().PadLeft(8, '0');
+				RoomSystem.JoinPubWithFriends(chosenFriendJoinCollider, PhotonNetworkController.Instance.shuffler, PhotonNetworkController.Instance.keyStr);
+				PhotonNetwork.SendAllOutgoingCommands();
+				GorillaNetworkJoinTrigger triggeredTrigger = null;
+				if (allowedMapsToJoin[mapJoinIndex] == "forest")
+				{
+					triggeredTrigger = forestMapTrigger;
+				}
+				else if (allowedMapsToJoin[mapJoinIndex] == "cave")
+				{
+					triggeredTrigger = caveMapTrigger;
+				}
+				else if (allowedMapsToJoin[mapJoinIndex] == "canyon")
+				{
+					triggeredTrigger = canyonMapTrigger;
+				}
+				else if (allowedMapsToJoin[mapJoinIndex] == "city")
+				{
+					triggeredTrigger = cityMapTrigger;
+				}
+				else if (allowedMapsToJoin[mapJoinIndex] == "mountain")
+				{
+					triggeredTrigger = mountainMapTrigger;
+				}
+				else if (allowedMapsToJoin[mapJoinIndex] == "clouds")
+				{
+					triggeredTrigger = skyjungleMapTrigger;
+				}
+				else if (allowedMapsToJoin[mapJoinIndex] == "basement")
+				{
+					triggeredTrigger = basementMapTrigger;
+				}
+				else if (allowedMapsToJoin[mapJoinIndex] == "beach")
+				{
+					triggeredTrigger = beachMapTrigger;
+				}
+				PhotonNetworkController.Instance.AttemptJoinPublicWithFriends(triggeredTrigger);
+				SwitchToRoomState();
+			}
+		}
 
-	Transform IGuidedRefMonoBehaviour.get_transform()
-	{
-		return base.transform;
-	}
+		public void SaveModAccountData()
+		{
+			string path = Application.persistentDataPath + "/DoNotShareWithAnyoneEVERNoMatterWhatTheySay.txt";
+			if (File.Exists(path))
+			{
+				return;
+			}
+			PlayFabClientAPI.ExecuteCloudScript(new ExecuteCloudScriptRequest
+			{
+				FunctionName = "ReturnMyOculusHash"
+			}, delegate(PlayFab.ClientModels.ExecuteCloudScriptResult result)
+			{
+				if (((JsonObject)result.FunctionResult).TryGetValue("oculusHash", out var value))
+				{
+					StreamWriter streamWriter = new StreamWriter(path);
+					streamWriter.Write(PlayFabAuthenticator.instance._playFabPlayerIdCache + "." + (string)value);
+					streamWriter.Close();
+				}
+			}, delegate(PlayFabError error)
+			{
+				if (error.Error == PlayFabErrorCode.NotAuthenticated)
+				{
+					PlayFabAuthenticator.instance.AuthenticateWithPlayFab();
+				}
+				else if (error.Error == PlayFabErrorCode.AccountBanned)
+				{
+					Application.Quit();
+					PhotonNetwork.Disconnect();
+					UnityEngine.Object.DestroyImmediate(PhotonNetworkController.Instance);
+					UnityEngine.Object.DestroyImmediate(Player.Instance);
+					GameObject[] array = UnityEngine.Object.FindObjectsOfType<GameObject>();
+					for (int i = 0; i < array.Length; i++)
+					{
+						UnityEngine.Object.Destroy(array[i]);
+					}
+				}
+			});
+		}
 
-	int IGuidedRefObject.GetInstanceID()
-	{
-		return GetInstanceID();
+		public void CompQueueUnlockButtonPress()
+		{
+			allowedInCompetitive = true;
+			PlayerPrefs.SetInt("allowedInCompetitive", 1);
+			PlayerPrefs.Save();
+		}
 	}
 }
